@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.integrations.tms_client import TMSClient
+from app.schemas.shipment import ShipmentSchema
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -40,6 +41,17 @@ class ShipmentService:
         if not key:
             raise ValueError("Idempotency key cannot be empty")
         return key
+
+    async def get_shipment(self, awb: str) -> ShipmentSchema:
+        """Retrieve and validate shipment details from the TMS."""
+
+        shipment_awb = self._validate_awb(awb)
+
+        response = await self.tms_client.get(
+            f"/v1/shipments/{shipment_awb}"
+        )
+
+        return ShipmentSchema.model_validate(response.json())
 
     async def reattempt(
         self,
