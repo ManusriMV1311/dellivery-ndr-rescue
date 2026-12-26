@@ -42,6 +42,21 @@ class InMemoryConversationRepository:
 
             return self._copy(conversation)
 
+    def list_all(self) -> list[ConversationSchema]:
+        """Return independent copies of all conversations, newest first."""
+
+        with self._lock:
+            conversations = [
+                self._copy(conversation)
+                for conversation in self._conversations.values()
+            ]
+
+        return sorted(
+            conversations,
+            key=lambda conversation: conversation.created_at,
+            reverse=True,
+        )
+
     def update(
         self,
         conversation: ConversationSchema,

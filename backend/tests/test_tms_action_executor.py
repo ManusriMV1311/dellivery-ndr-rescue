@@ -264,3 +264,26 @@ async def test_tms_failure_does_not_resolve_conversation(
 
     assert conversation.state == ConversationState.ACTION_PENDING
     assert conversation.customer_confirmed is True
+
+
+@pytest.mark.anyio
+async def test_unreachable_customer_uses_persisted_proposed_date(
+    executor,
+    shipment_service,
+):
+    conversation = make_conversation(
+        ResolutionAction.REATTEMPT,
+        NDRReasonCode.CUSTOMER_NOT_REACHABLE,
+        {
+            "availability": "available",
+            "delivery_date": "2026-12-26",
+            "delivery_slot": "evening",
+        },
+    )
+
+    await executor.execute(conversation)
+
+    call = shipment_service.reattempt.await_args
+
+    assert call.kwargs["delivery_date"] == date(2026, 12, 26)
+    assert call.kwargs["slot"] == "evening"

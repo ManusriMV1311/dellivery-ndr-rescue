@@ -1,4 +1,3 @@
-
 import asyncio
 import time
 from collections import deque
@@ -45,10 +44,6 @@ class AsyncRateLimiter:
                     self._timestamps.append(now)
                     return
 
-                delay = (
-                    self._timestamps[0]
-                    + self.window_seconds
-                    - now
-                )
+                delay = self._timestamps[0] + self.window_seconds - now
 
             await self._sleep(delay)

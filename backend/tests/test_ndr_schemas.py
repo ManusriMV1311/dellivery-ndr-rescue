@@ -1,4 +1,3 @@
-
 from datetime import datetime
 
 from app.schemas.ndr import NDRPageSchema, NDRRecordSchema

@@ -51,6 +51,10 @@ def test_collects_details_and_proposes_resolution(service):
     assert updated.state == ConversationState.AWAITING_CONFIRMATION
     assert updated.action == ResolutionAction.REATTEMPT
     assert updated.customer_confirmed is False
+    assert updated.collected_details["delivery_date"] == "2026-12-24"
+    assert updated.collected_details["delivery_slot"] == "afternoon"
+    assert "2026-12-24" in reply
+    assert "afternoon" in reply
     assert "YES" in reply
     assert "NO" in reply
 

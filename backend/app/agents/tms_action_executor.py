@@ -89,7 +89,17 @@ class TMSActionExecutor:
 
         if conversation.action == ResolutionAction.REATTEMPT:
             if conversation.reason_code == NDRReasonCode.CUSTOMER_NOT_REACHABLE:
-                delivery_date = self._default_reattempt_date()
+                saved_date = conversation.collected_details.get(
+                    "delivery_date",
+                    "",
+                ).strip()
+
+                delivery_date = (
+                    date.fromisoformat(saved_date)
+                    if saved_date
+                    else self._default_reattempt_date()
+                )
+
                 slot = self._required_detail(
                     conversation,
                     "delivery_slot",

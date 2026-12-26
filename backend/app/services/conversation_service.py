@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from app.agents.conversation_state_machine import ConversationStateMachine
 from app.agents.customer_message_handler import CustomerMessageHandler
@@ -7,6 +7,7 @@ from app.agents.ndr_workflow_engine import NDRWorkflowEngine
 from app.models.conversation import (
     ConversationState,
     CustomerLanguage,
+    NDRReasonCode,
     ResolutionAction,
 )
 from app.schemas.conversation import ConversationSchema
@@ -158,7 +159,12 @@ class ConversationService:
                 "inactive": "This conversation is no longer active.",
             }
 
-        return templates[key].format(**values)
+        response = templates[key].format(**values)
+
+        if key == "proposed" and values.get("schedule"):
+            response = f"{response}{values['schedule']}"
+
+        return response
 
     def process_message(
         self,
@@ -257,6 +263,23 @@ class ConversationService:
 
         action = evaluation.eligible_actions[0]
 
+        # Persist the exact reattempt date before asking for confirmation.
+        if (
+            action == ResolutionAction.REATTEMPT
+            and updated.reason_code == NDRReasonCode.CUSTOMER_NOT_REACHABLE
+        ):
+            delivery_date = self.workflow_engine.today_provider()
+
+            if delivery_date.weekday() == 6:
+                delivery_date += timedelta(days=1)
+
+            merged_details["delivery_date"] = delivery_date.isoformat()
+
+            updated = self._copy(
+                updated,
+                collected_details=merged_details,
+            )
+
         # Prepare the proposed action for explicit customer confirmation.
         updated = self._copy(
             updated,
@@ -269,8 +292,18 @@ class ConversationService:
             ConversationState.AWAITING_CONFIRMATION,
         )
 
+        schedule = ""
+
+        if action == ResolutionAction.REATTEMPT:
+            delivery_date = updated.collected_details.get("delivery_date", "")
+            delivery_slot = updated.collected_details.get("delivery_slot", "")
+            schedule = (
+                f" Delivery date: {delivery_date}; delivery slot: {delivery_slot}."
+            )
+
         return updated, self._response(
             updated,
             "proposed",
             action=action.value,
+            schedule=schedule,
         )
