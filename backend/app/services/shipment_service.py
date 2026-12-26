@@ -1,4 +1,3 @@
-
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Literal
@@ -8,6 +7,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.integrations.tms_client import TMSClient
+from app.schemas.pincode import PincodeSchema
 from app.schemas.shipment import ShipmentSchema
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -24,9 +24,7 @@ class ShipmentService:
         today_provider: Callable[[], date] | None = None,
     ) -> None:
         self.tms_client = tms_client
-        self.today_provider = today_provider or (
-            lambda: datetime.now(IST).date()
-        )
+        self.today_provider = today_provider or (lambda: datetime.now(IST).date())
 
     @staticmethod
     def _validate_awb(awb: str) -> str:
@@ -47,11 +45,21 @@ class ShipmentService:
 
         shipment_awb = self._validate_awb(awb)
 
-        response = await self.tms_client.get(
-            f"/v1/shipments/{shipment_awb}"
-        )
+        response = await self.tms_client.get(f"/v1/shipments/{shipment_awb}")
 
         return ShipmentSchema.model_validate(response.json())
+
+    async def get_pincode(self, pincode: str) -> PincodeSchema:
+        """Retrieve and validate delivery serviceability information."""
+
+        pincode = pincode.strip()
+
+        if not pincode.isdigit() or len(pincode) != 6:
+            raise ValueError("Pincode must contain exactly six digits")
+
+        response = await self.tms_client.get(f"/v1/pincodes/{pincode}")
+
+        return PincodeSchema.model_validate(response.json())
 
     async def reattempt(
         self,
@@ -117,6 +125,14 @@ class ShipmentService:
 
         if not pincode.isdigit() or len(pincode) != 6:
             raise ValueError("Pincode must contain exactly six digits")
+
+        pincode_result = await self.get_pincode(pincode)
+
+        if not pincode_result.valid:
+            raise ValueError("The provided pincode is invalid")
+
+        if not pincode_result.serviceable:
+            raise ValueError("The provided pincode is not serviceable")
 
         shipment_awb = self._validate_awb(awb)
         key = self._validate_idempotency_key(idempotency_key)

@@ -1,4 +1,3 @@
-
 import asyncio
 
 import httpx
@@ -341,6 +340,26 @@ def test_get_uses_backoff_for_invalid_retry_after() -> None:
             assert response.status_code == 200
             assert attempts == 2
             assert recorded_delays == [0.5]
+        finally:
+            await client.close()
+
+    asyncio.run(run_test())
+
+
+def test_client_uses_instance_api_key() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer evaluation-token"
+        return httpx.Response(200, json={"status": "success"})
+
+    async def run_test() -> None:
+        client = TMSClient(
+            transport=httpx.MockTransport(handler),
+            api_key="evaluation-token",
+        )
+
+        try:
+            response = await client.get("/v1/ndr")
+            assert response.status_code == 200
         finally:
             await client.close()
 

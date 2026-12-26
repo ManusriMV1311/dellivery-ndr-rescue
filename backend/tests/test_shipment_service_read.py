@@ -1,4 +1,3 @@
-
 import httpx
 import pytest
 from app.integrations.tms_client import TMSClient
@@ -109,6 +108,107 @@ async def test_get_shipment_rejects_invalid_tms_response():
     try:
         with pytest.raises(ValidationError):
             await service.get_shipment("DLVS41149B6E")
+
+        assert len(requests) == 1
+    finally:
+        await client.close()
+
+
+@pytest.mark.anyio
+async def test_get_pincode_returns_serviceable_result():
+    payload = {
+        "pincode": "600001",
+        "valid": True,
+        "serviceable": True,
+    }
+
+    service, client, _requests = create_test_service(payload)
+
+    try:
+        result = await service.get_pincode("600001")
+
+        assert result.pincode == "600001"
+        assert result.valid is True
+        assert result.serviceable is True
+    finally:
+        await client.close()
+
+
+@pytest.mark.anyio
+async def test_get_pincode_returns_non_serviceable_result():
+    payload = {
+        "pincode": "631209",
+        "valid": True,
+        "serviceable": False,
+    }
+
+    service, client, _requests = create_test_service(payload)
+
+    try:
+        result = await service.get_pincode("631209")
+
+        assert result.pincode == "631209"
+        assert result.valid is True
+        assert result.serviceable is False
+    finally:
+        await client.close()
+
+
+@pytest.mark.anyio
+async def test_get_pincode_uses_correct_endpoint():
+    payload = {
+        "pincode": "600001",
+        "valid": True,
+        "serviceable": True,
+    }
+
+    service, client, requests = create_test_service(payload)
+
+    try:
+        await service.get_pincode("600001")
+
+        assert len(requests) == 1
+        assert requests[0].method == "GET"
+        assert requests[0].url.path == "/v1/pincodes/600001"
+    finally:
+        await client.close()
+
+
+@pytest.mark.anyio
+async def test_get_pincode_rejects_invalid_format():
+    payload = {
+        "pincode": "600001",
+        "valid": True,
+        "serviceable": True,
+    }
+
+    service, client, requests = create_test_service(payload)
+
+    try:
+        with pytest.raises(
+            ValueError,
+            match="Pincode must contain exactly six digits",
+        ):
+            await service.get_pincode("1234")
+
+        assert requests == []
+    finally:
+        await client.close()
+
+
+@pytest.mark.anyio
+async def test_get_pincode_rejects_malformed_tms_response():
+    invalid_payload = {
+        "pincode": "600001",
+        "valid": "yes",
+        "serviceable": True,
+    }
+
+    service, client, requests = create_test_service(invalid_payload)
+
+    try:
+        with pytest.raises(ValidationError):
+            await service.get_pincode("600001")
 
         assert len(requests) == 1
     finally:

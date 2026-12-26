@@ -1,4 +1,3 @@
-
 from datetime import date, timedelta
 from unittest.mock import AsyncMock
 
@@ -10,11 +9,23 @@ from app.services.shipment_service import ShipmentService
 @pytest.fixture
 def tms_client():
     client = AsyncMock()
+
     client.post.return_value = httpx.Response(
         200,
         json={"status": "success"},
         request=httpx.Request("POST", "https://example.com"),
     )
+
+    client.get.return_value = httpx.Response(
+        200,
+        json={
+            "pincode": "600001",
+            "valid": True,
+            "serviceable": True,
+        },
+        request=httpx.Request("GET", "https://example.com"),
+    )
+
     return client
 
 
@@ -97,6 +108,10 @@ async def test_address_update_sends_valid_request(service, tms_client):
         "Chennai",
         "600001",
         "address-AWB123",
+    )
+
+    tms_client.get.assert_awaited_once_with(
+        "/v1/pincodes/600001",
     )
 
     tms_client.post.assert_awaited_once_with(
@@ -186,4 +201,66 @@ async def test_empty_idempotency_key_is_rejected(
             "   ",
         )
 
+    tms_client.post.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_address_update_rejects_non_serviceable_pincode(
+    service,
+    tms_client,
+):
+    tms_client.get.return_value = httpx.Response(
+        200,
+        json={
+            "pincode": "631209",
+            "valid": True,
+            "serviceable": False,
+        },
+        request=httpx.Request("GET", "https://example.com"),
+    )
+
+    with pytest.raises(ValueError, match="not serviceable"):
+        await service.update_address(
+            "AWB123",
+            "12 Main Street",
+            "Near Bus Stand",
+            "Chennai",
+            "631209",
+            "address-AWB123",
+        )
+
+    tms_client.get.assert_awaited_once_with(
+        "/v1/pincodes/631209",
+    )
+    tms_client.post.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_address_update_rejects_invalid_tms_pincode(
+    service,
+    tms_client,
+):
+    tms_client.get.return_value = httpx.Response(
+        200,
+        json={
+            "pincode": "123456",
+            "valid": False,
+            "serviceable": False,
+        },
+        request=httpx.Request("GET", "https://example.com"),
+    )
+
+    with pytest.raises(ValueError, match="invalid"):
+        await service.update_address(
+            "AWB123",
+            "12 Main Street",
+            "Near Bus Stand",
+            "Chennai",
+            "123456",
+            "address-AWB123",
+        )
+
+    tms_client.get.assert_awaited_once_with(
+        "/v1/pincodes/123456",
+    )
     tms_client.post.assert_not_awaited()

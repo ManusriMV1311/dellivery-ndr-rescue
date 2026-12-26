@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
@@ -32,11 +31,14 @@ class TMSClient:
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         rate_limiter: AsyncRateLimiter | None = None,
+        api_key: str | None = None,
     ) -> None:
         headers = {"Accept": "application/json"}
 
-        if settings.TMS_API_KEY:
-            headers["Authorization"] = f"Bearer {settings.TMS_API_KEY}"
+        effective_api_key = settings.TMS_API_KEY if api_key is None else api_key
+
+        if effective_api_key:
+            headers["Authorization"] = f"Bearer {effective_api_key}"
 
         self._client = httpx.AsyncClient(
             base_url=settings.TMS_BASE_URL,
@@ -66,9 +68,7 @@ class TMSClient:
         if idempotency_key is not None:
             headers["Idempotency-Key"] = idempotency_key
 
-        retry_allowed = (
-            method == "GET" or idempotency_key is not None
-        )
+        retry_allowed = method == "GET" or idempotency_key is not None
 
         for attempt in range(1, self.MAX_ATTEMPTS + 1):
             await self._rate_limiter.acquire()
@@ -112,10 +112,10 @@ class TMSClient:
 
             if response.status_code == 429 and retry_after:
                 try:
-                   delay = float(retry_after)
+                    delay = float(retry_after)
 
-                   if not 0 <= delay < float("inf"):
-                       raise ValueError("Invalid Retry-After value")
+                    if not 0 <= delay < float("inf"):
+                        raise ValueError("Invalid Retry-After value")
 
                 except ValueError:
                     delay = min(
@@ -123,13 +123,10 @@ class TMSClient:
                         self.MAX_BACKOFF_SECONDS,
                     )
             else:
-               delay = min(
-                   self.BASE_BACKOFF_SECONDS * (2 ** (attempt - 1)),
-                   self.MAX_BACKOFF_SECONDS,
+                delay = min(
+                    self.BASE_BACKOFF_SECONDS * (2 ** (attempt - 1)),
+                    self.MAX_BACKOFF_SECONDS,
                 )
-            
-
-        
 
             logger.warning(
                 "TMS returned HTTP %s. Retrying attempt %s/%s in %.1f seconds",

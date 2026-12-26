@@ -1,4 +1,3 @@
-
 import logging
 
 from app.integrations.tms_client import TMSClient
@@ -33,6 +32,30 @@ class NDRService:
         )
 
         return NDRPageSchema.model_validate(response.json())
+
+    async def find_by_awb(
+        self,
+        awb: str,
+    ) -> NDRRecordSchema | None:
+        """Find one NDR record by AWB using pagination."""
+
+        normalized_awb = awb.strip()
+
+        if not normalized_awb:
+            raise ValueError("AWB cannot be empty")
+
+        page_number: int | None = 1
+
+        while page_number is not None:
+            page = await self.fetch_page(page_number)
+
+            for record in page.data:
+                if record.awb == normalized_awb:
+                    return record
+
+            page_number = page.next_page
+
+        return None
 
     async def fetch_all(self) -> list[NDRRecordSchema]:
         """Retrieve all available NDR records using pagination."""
