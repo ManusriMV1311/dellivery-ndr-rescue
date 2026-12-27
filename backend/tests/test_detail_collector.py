@@ -278,3 +278,54 @@ def test_collects_multilingual_prepaid_preference(message):
     assert result == {
         "payment_readiness": "prefers_prepaid",
     }
+
+
+def test_unavailable_customer_collects_new_delivery_date_and_slot():
+    conversation = ConversationSchema(
+        awb="DLVS41149B6E",
+        reason_code=NDRReasonCode.CUSTOMER_NOT_REACHABLE,
+        collected_details={"availability": "unavailable"},
+    )
+
+    result = CustomerDetailCollector.collect(
+        conversation,
+        "Please deliver on 2026-12-28, afternoon",
+    )
+
+    assert result == {
+        "delivery_slot": "afternoon",
+        "delivery_date": "2026-12-28",
+    }
+
+
+def test_available_customer_does_not_collect_unnecessary_new_date():
+    conversation = ConversationSchema(
+        awb="DLVS41149B6E",
+        reason_code=NDRReasonCode.CUSTOMER_NOT_REACHABLE,
+        collected_details={"availability": "available"},
+    )
+
+    result = CustomerDetailCollector.collect(
+        conversation,
+        "I am available, afternoon",
+    )
+
+    assert result == {
+        "availability": "available",
+        "delivery_slot": "afternoon",
+    }
+
+
+def test_unavailable_customer_without_date_does_not_invent_date():
+    conversation = ConversationSchema(
+        awb="DLVS41149B6E",
+        reason_code=NDRReasonCode.CUSTOMER_NOT_REACHABLE,
+        collected_details={"availability": "unavailable"},
+    )
+
+    result = CustomerDetailCollector.collect(
+        conversation,
+        "Please deliver in the afternoon",
+    )
+
+    assert result == {"delivery_slot": "afternoon"}

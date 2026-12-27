@@ -1,41 +1,14 @@
-
-import { useEffect, useState } from 'react'
+﻿
+import { useEffect, useMemo, useState } from 'react'
 import {
-  Activity,
-  AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
-  Bell,
-  ChevronDown,
-  Clock3,
-  LayoutDashboard,
-  MessageSquare,
-  Package,
-  Search,
-  Settings,
-  ShieldCheck,
-  Truck,
-  Users,
-  RefreshCw,
-  Send,
+  Activity, AlertCircle, ArrowRight, BarChart3, CheckCircle2,
+  ChevronLeft, ChevronRight, CircleHelp, Clock3, Compass, Filter,
+  LayoutDashboard, MessageCircle, Package, RefreshCw, Search, Send,
+  Settings2, ShieldCheck, Truck, Users, X
 } from 'lucide-react'
-
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-  PieChart,
-  Pie,
-  Cell,
-} from 'recharts'
-
 import './App.css'
 
-interface NDRRecord {
+type NDR = {
   ndr_id: string
   awb: string
   brand: string
@@ -46,34 +19,18 @@ interface NDRRecord {
   preferred_language: string | null
 }
 
-interface NDRResponse {
-  data: NDRRecord[]
-  page: number
-  per_page: number
-  total: number
-  next_page: number | null
-}
-
-interface ShipmentTimelineEvent {
-  at: string
-  event: string
-}
-
-interface ShipmentDetails {
+type Shipment = {
   awb: string
   brand: string
   status: string
   payment_mode: string
   cod_amount: number
-  next_attempt: {
-    date?: string
-    slot?: string
-  } | string | null
+  next_attempt: { date?: string; slot?: string } | string | null
   opted_out: boolean
-  timeline: ShipmentTimelineEvent[]
+  timeline: { at: string; event: string }[]
 }
 
-interface ConversationRecord {
+type Conversation = {
   conversation_id: string
   awb: string
   reason_code: string
@@ -87,1546 +44,1434 @@ interface ConversationRecord {
   updated_at: string
 }
 
-interface ConversationsResponse {
-  data: ConversationRecord[]
-  total: number
-}
-
-interface StartConversationResponse {
-  conversation_id: string
-  messages: { text: string }[]
-}
-
-interface CustomerMessageResponse {
-  messages: { text: string }[]
-}
-
-interface ChatMessage {
-  role: 'customer' | 'assistant'
+type ChatMessage = {
+  role: 'assistant' | 'customer'
   text: string
+  timestamp?: string
 }
 
-const trendData = [
-  { day: 'Mon', received: 210, recovered: 142 },
-  { day: 'Tue', received: 280, recovered: 190 },
-  { day: 'Wed', received: 240, recovered: 165 },
-  { day: 'Thu', received: 320, recovered: 230 },
-  { day: 'Fri', received: 290, recovered: 215 },
-  { day: 'Sat', received: 350, recovered: 270 },
-  { day: 'Sun', received: 300, recovered: 238 },
-]
+type Page =
+  | 'Overview'
+  | 'NDR Queue'
+  | 'Recovery Center'
+  | 'Shipments'
+  | 'Analytics'
+  | 'Customers'
+  | 'Settings & Help'
 
 const reasons = [
-  { name: 'Customer unreachable', value: 42, color: '#4f7cff' },
-  { name: 'Address issue', value: 25, color: '#20b89a' },
-  { name: 'Customer refused', value: 18, color: '#f2a64a' },
-  { name: 'COD not ready', value: 15, color: '#a78bfa' },
+  'CUSTOMER_NOT_REACHABLE',
+  'ADDRESS_ISSUE',
+  'FUTURE_DELIVERY_REQUESTED',
+  'CUSTOMER_REFUSED',
+  'COD_NOT_READY'
 ]
 
-function formatReason(reason: string): string {
-  const labels: Record<string, string> = {
-    CUSTOMER_NOT_REACHABLE: 'Customer unreachable',
-    ADDRESS_ISSUE: 'Address issue',
-    FUTURE_DELIVERY_REQUESTED: 'Future delivery requested',
-    CUSTOMER_REFUSED: 'Customer refused',
-    COD_NOT_READY: 'COD not ready',
-  }
-
-  return labels[reason] ?? reason.replaceAll('_', ' ')
+const reasonLabels: Record<string, string> = {
+  CUSTOMER_NOT_REACHABLE: 'Customer unreachable',
+  ADDRESS_ISSUE: 'Address issue',
+  FUTURE_DELIVERY_REQUESTED: 'Future delivery requested',
+  CUSTOMER_REFUSED: 'Customer refused',
+  COD_NOT_READY: 'COD not ready'
 }
 
-function formatLanguage(language: string | null): string {
-  const labels: Record<string, string> = {
-    en: 'English',
-    hi: 'Hindi',
-    hinglish: 'Hinglish',
-    ta: 'Tamil',
-    unknown: 'Unknown',
-  }
+const reasonName = (s: string) =>
+  reasonLabels[s] ?? s.replaceAll('_', ' ')
 
-  return language
-    ? labels[language.toLowerCase()] ?? language
-    : 'Unknown'
+const languageLabels: Record<string, string> = {
+  en: 'English',
+  hi: 'Hindi',
+  ta: 'Tamil',
+  hinglish: 'Hinglish',
+  unknown: 'Unknown'
 }
 
-function formatTime(timestamp: string): string {
-  const date = new Date(timestamp)
+const langName = (s: string | null) =>
+  languageLabels[s ?? 'unknown'] ?? s ?? 'Unspecified'
 
-  if (Number.isNaN(date.getTime())) {
-    return '—'
-  }
+const stateName = (s: string) =>
+  s.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase())
 
-  return date.toLocaleString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+const dateText = (s: string) => {
+  const d = new Date(s)
+  return Number.isNaN(d.getTime())
+    ? '—'
+    : d.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        dateStyle: 'medium',
+        timeStyle: 'short'
+      })
 }
 
-function formatDateTime(timestamp: string): string {
-  const date = new Date(timestamp)
+const nav: { name: Page; icon: typeof LayoutDashboard; group: string }[] = [
+  { name: 'Overview', icon: LayoutDashboard, group: 'WORKSPACE' },
+  { name: 'NDR Queue', icon: Package, group: 'WORKSPACE' },
+  { name: 'Recovery Center', icon: MessageCircle, group: 'WORKSPACE' },
+  { name: 'Shipments', icon: Truck, group: 'WORKSPACE' },
+  { name: 'Analytics', icon: BarChart3, group: 'INSIGHTS' },
+  { name: 'Customers', icon: Users, group: 'INSIGHTS' },
+  { name: 'Settings & Help', icon: Settings2, group: 'SYSTEM' }
+]
 
-  if (Number.isNaN(date.getTime())) {
-    return 'Unknown'
-  }
-
-  return date.toLocaleString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
+type TourStep = {
+  page: Page
+  target: string
+  title: string
+  body: string
 }
 
-// Suggest responses based on the latest recovery-agent question.
-function getSuggestedReplies(message: string): string[] {
-  const text = message.toLowerCase()
-
-  if (
-    text.includes('available to receive') ||
-    text.includes('available for delivery') ||
-    text.includes('receive the delivery')
-  ) {
-    return [
-      'Yes, I am available to receive the delivery.',
-      'No, I am not available.',
-    ]
+const tour: TourStep[] = [
+  {
+    page: 'Overview',
+    target: '[data-tour="overview-nav"]',
+    title: 'Overview',
+    body: 'Return to this workspace snapshot at any time. It brings together delivery exceptions and recovery activity.'
+  },
+  {
+    page: 'Overview',
+    target: '[data-tour="refresh"]',
+    title: 'Refresh live data',
+    body: 'Reload the latest NDR and conversation records from the connected sandbox TMS and backend.'
+  },
+  {
+    page: 'Overview',
+    target: '[data-tour="sandbox-notice"]',
+    title: 'Connection and sandbox status',
+    body: 'This banner distinguishes live sandbox TMS reads from the simulated customer channel. No WhatsApp messages are sent.'
+  },
+  {
+    page: 'Overview',
+    target: '[data-tour="ndr-kpi"]',
+    title: 'NDR events',
+    body: 'The total number of NDR events reported by the TMS. Use this to understand the current exception workload.'
+  },
+  {
+    page: 'Overview',
+    target: '[data-tour="sessions-kpi"]',
+    title: 'Recovery sessions',
+    body: 'Counts recovery sessions currently held in backend memory. These are not historical or permanent records.'
+  },
+  {
+    page: 'Overview',
+    target: '[data-tour="confirmation-kpi"]',
+    title: 'Awaiting confirmation',
+    body: 'These sessions require a customer decision. An operator must not treat silence or ambiguity as consent.'
+  },
+  {
+    page: 'Overview',
+    target: '[data-tour="escalated-kpi"]',
+    title: 'Escalated sessions',
+    body: 'Highlights cases that need human operator attention rather than automated recovery.'
+  },
+  {
+    page: 'Overview',
+    target: '[data-tour="reason-breakdown"]',
+    title: 'NDR reason breakdown',
+    body: 'Shows the reason mix for the records on the currently loaded page only—not the entire TMS dataset.'
+  },
+  {
+    page: 'Overview',
+    target: '[data-tour="conversation-states"]',
+    title: 'Conversation states',
+    body: 'Shows how active in-memory recovery sessions are distributed across workflow states.'
+  },
+  {
+    page: 'Overview',
+    target: '[data-tour="recent-events"]',
+    title: 'Recent NDR events',
+    body: 'Review recent failed delivery attempts. Open a shipment for details or start a recovery workflow.'
+  },
+  {
+    page: 'NDR Queue',
+    target: '[data-tour="ndr-nav"]',
+    title: 'NDR Queue',
+    body: 'Open the paginated exception queue returned by the sandbox TMS.'
+  },
+  {
+    page: 'NDR Queue',
+    target: '[data-tour="ndr-search"]',
+    title: 'Search NDR records',
+    body: 'Find records by AWB, brand or delivery failure reason. Search applies to the records currently loaded.'
+  },
+  {
+    page: 'NDR Queue',
+    target: '[data-tour="reason-filter"]',
+    title: 'Filter by failure reason',
+    body: 'Narrow the queue to a specific delivery exception such as address issue or customer unreachable.'
+  },
+  {
+    page: 'NDR Queue',
+    target: '[data-tour="language-filter"]',
+    title: 'Filter by language',
+    body: 'Filter records by the preferred customer language where that information is available.'
+  },
+  {
+    page: 'NDR Queue',
+    target: '[data-tour="ndr-table"]',
+    title: 'Review an NDR record',
+    body: 'Each row shows shipment identity, failure reason, language, payment mode and attempt time. Select the AWB or Details to inspect shipment information.'
+  },
+  {
+    page: 'NDR Queue',
+    target: '[data-tour="pagination"]',
+    title: 'Move between pages',
+    body: 'Use Previous and Next to navigate the paginated TMS results.'
+  },
+  {
+    page: 'Recovery Center',
+    target: '[data-tour="recovery-nav"]',
+    title: 'Recovery Center',
+    body: 'This is the workspace for reviewing and managing recovery sessions.'
+  },
+  {
+    page: 'Recovery Center',
+    target: '[data-tour="session-list"]',
+    title: 'Recovery sessions',
+    body: 'Select a session to inspect its current workflow state. Message transcripts are not persisted by this prototype.'
+  },
+  {
+    page: 'Recovery Center',
+    target: '[data-tour="chat-head"]',
+    title: 'Active recovery',
+    body: 'Check the AWB and current workflow state before responding. Customer messages are simulated in this prototype.'
+  },
+  {
+    page: 'Recovery Center',
+    target: '[data-tour="transcript"]',
+    title: 'Conversation transcript',
+    body: 'Customer replies and agent prompts appear here during the active session. Do not infer consent from unclear replies.'
+  },
+  {
+    page: 'Recovery Center',
+    target: '[data-tour="suggestions"]',
+    title: 'Suggested replies',
+    body: 'Use these shortcuts to populate common simulated customer responses. Review the wording before sending.'
+  },
+  {
+    page: 'Recovery Center',
+    target: '[data-tour="composer"]',
+    title: 'Send a customer response',
+    body: 'Enter a simulated customer reply and submit it to the backend workflow engine. This does not send a real message.'
+  },
+  {
+    page: 'Recovery Center',
+    target: '[data-tour="session-facts"]',
+    title: 'Confirmation and safety state',
+    body: 'Check confirmation, opt-out and reminder status. A TMS action requires explicit customer confirmation.'
+  },
+  {
+    page: 'Shipments',
+    target: '[data-tour="shipments-nav"]',
+    title: 'Shipments',
+    body: 'Open shipment lookup to inspect privacy-safe delivery information.'
+  },
+  {
+    page: 'Shipments',
+    target: '[data-tour="shipment-search"]',
+    title: 'Find a shipment',
+    body: 'Enter the airway bill number (AWB) and retrieve its current sandbox shipment details.'
+  },
+  {
+    page: 'Analytics',
+    target: '[data-tour="analytics-nav"]',
+    title: 'Analytics',
+    body: 'Review available operational snapshots. Metrics are limited to data exposed by the current APIs.'
+  },
+  {
+    page: 'Analytics',
+    target: '[data-tour="analytics-kpis"]',
+    title: 'Operational metrics',
+    body: 'These cards show loaded-page and in-memory session counts. Historical trends and verified recovery rates are intentionally not fabricated.'
+  },
+  {
+    page: 'Analytics',
+    target: '[data-tour="analytics-reasons"]',
+    title: 'Reason distribution',
+    body: 'Understand the mix of NDR reasons in the currently loaded page.'
+  },
+  {
+    page: 'Analytics',
+    target: '[data-tour="analytics-limits"]',
+    title: 'Analytics limitations',
+    body: 'Historical trends, revenue saved and cost avoidance are not available from the current API.'
+  },
+  {
+    page: 'Customers',
+    target: '[data-tour="customers-nav"]',
+    title: 'Customers',
+    body: 'This view summarizes language and delivery-reason mix from loaded NDR records; it is not a customer PII directory.'
+  },
+  {
+    page: 'Customers',
+    target: '[data-tour="customer-language"]',
+    title: 'Language distribution',
+    body: 'See the preferred-language mix in the current NDR page to understand communication needs.'
+  },
+  {
+    page: 'Customers',
+    target: '[data-tour="customer-reasons"]',
+    title: 'Delivery reasons',
+    body: 'Compare the delivery exception reasons associated with the currently loaded records.'
+  },
+  {
+    page: 'Settings & Help',
+    target: '[data-tour="settings-nav"]',
+    title: 'Settings & Help',
+    body: 'Find the product tour and review the prototype’s safety and capability boundaries.'
+  },
+  {
+    page: 'Settings & Help',
+    target: '[data-tour="replay-tour"]',
+    title: 'Replay the product tour',
+    body: 'Restart this walkthrough whenever you need help learning the workspace.'
+  },
+  {
+    page: 'Settings & Help',
+    target: '[data-tour="safety-boundaries"]',
+    title: 'Safety and prototype boundaries',
+    body: 'Review confirmation requirements, opt-out behavior, simulated messaging and current persistence limitations.'
   }
+]
 
-  if (
-    text.includes('delivery_slot') ||
-    text.includes('delivery slot') ||
-    text.includes('preferred slot')
-  ) {
-    return ['morning', 'afternoon', 'evening']
-  }
+export default function App() {
+  const [page, setPage] = useState<Page>('Overview')
+  const [ndr, setNdr] = useState<NDR[]>([])
+  const [total, setTotal] = useState(0)
+  const [pg, setPg] = useState(1)
+  const [next, setNext] = useState<number | null>(null)
 
-  if (
-    text.includes('reply yes') ||
-    text.includes('proposed resolution') ||
-    text.includes('please reply yes') ||
-    text.includes('confirm the resolution')
-  ) {
-    return ['YES', 'NO']
-  }
-
-  if (
-    text.includes('payment_readiness') ||
-    text.includes('payment ready') ||
-    text.includes('prepaid')
-  ) {
-    return [
-      'I am ready to pay COD.',
-      'I prefer prepaid.',
-    ]
-  }
-
-  if (
-    text.includes('refusal_reason') ||
-    text.includes('why did you refuse')
-  ) {
-    return [
-      'I was unavailable.',
-      'I no longer need the order.',
-      'I refused by mistake.',
-    ]
-  }
-
-  if (
-    text.includes('delivery_intent') ||
-    text.includes('still want the delivery')
-  ) {
-    return [
-      'Yes, I want the delivery.',
-      'No, I do not want the delivery.',
-    ]
-  }
-
-  if (
-    text.includes('availability') ||
-    text.includes('available')
-  ) {
-    return [
-      'Yes, I am available.',
-      'No, I am not available.',
-    ]
-  }
-
-  return []
-}
-
-function App() {
-  const [activeNav, setActiveNav] = useState('Overview')
-  const [search, setSearch] = useState('')
-
-  const [ndrRecords, setNdrRecords] = useState<NDRRecord[]>([])
-  const [totalNdr, setTotalNdr] = useState(0)
-  const [currentPage, setCurrentPage] = useState(1)
-  const [nextPage, setNextPage] = useState<number | null>(null)
-
+  const [convs, setConvs] = useState<Conversation[]>([])
   const [loading, setLoading] = useState(true)
+  const [convLoading, setConvLoading] = useState(true)
   const [error, setError] = useState('')
-  const [refreshKey, setRefreshKey] = useState(0)
+  const [convError, setConvError] = useState('')
+  const [refresh, setRefresh] = useState(0)
 
-  const [selectedAwb, setSelectedAwb] = useState<string | null>(null)
-  const [selectedShipment, setSelectedShipment] =
-    useState<ShipmentDetails | null>(null)
-  const [shipmentLoading, setShipmentLoading] = useState(false)
-  const [shipmentError, setShipmentError] = useState('')
+  const [search, setSearch] = useState('')
+  const [reasonFilter, setReasonFilter] = useState('ALL')
+  const [langFilter, setLangFilter] = useState('ALL')
 
-  const [conversations, setConversations] =
-    useState<ConversationRecord[]>([])
-  const [conversationTotal, setConversationTotal] = useState(0)
-  const [conversationLoading, setConversationLoading] = useState(false)
-  const [conversationError, setConversationError] = useState('')
+  const [awb, setAwb] = useState('')
+  const [shipment, setShipment] = useState<Shipment | null>(null)
+  const [shipLoading, setShipLoading] = useState(false)
+  const [shipError, setShipError] = useState('')
+  const [lookup, setLookup] = useState('')
 
-  const [startingRecoveryAwb, setStartingRecoveryAwb] =
-    useState<string | null>(null)
+  const [starting, setStarting] = useState('')
+  const [activeId, setActiveId] = useState('')
+  const [activeAwb, setActiveAwb] = useState('')
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [reply, setReply] = useState('')
+  const [sending, setSending] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [actionError, setActionError] = useState('')
 
-  const [recoveryNotice, setRecoveryNotice] = useState('')
-  const [recoveryError, setRecoveryError] = useState('')
+  const [tourOpen, setTourOpen] = useState(false)
+  const [tourStep, setTourStep] = useState(0)
+  const [tourRect, setTourRect] = useState<DOMRect | null>(null)
 
-  const [activeConversationId, setActiveConversationId] =
-    useState<string | null>(null)
-  const [activeConversationAwb, setActiveConversationAwb] =
-    useState('')
-
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
-  const [customerReply, setCustomerReply] = useState('')
-  const [sendingReply, setSendingReply] = useState(false)
-
-  // Load NDR records from the live TMS.
   useEffect(() => {
-    let cancelled = false
+    let stop = false
+    setLoading(true)
+    setError('')
 
-    async function loadNdrEvents() {
-      setLoading(true)
-      setError('')
-
-      try {
-        const response = await fetch(
-          `/api/ops/ndr?page=${currentPage}&per_page=50`
-        )
-
-        if (!response.ok) {
-          throw new Error(`Backend returned HTTP ${response.status}`)
+    fetch(`/api/ops/ndr?page=${pg}&per_page=50`)
+      .then(async r => {
+        if (!r.ok) throw Error(`NDR request failed: HTTP ${r.status}`)
+        return r.json()
+      })
+      .then(d => {
+        if (!stop) {
+          setNdr(d.data)
+          setTotal(d.total)
+          setNext(d.next_page)
         }
-
-        const result: NDRResponse = await response.json()
-
-        if (!Array.isArray(result.data)) {
-          throw new Error('Invalid NDR response received from backend')
-        }
-
-        if (!cancelled) {
-          setNdrRecords(result.data)
-          setTotalNdr(result.total)
-          setNextPage(result.next_page)
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : 'Unable to load NDR records'
-          )
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false)
-        }
-      }
-    }
-
-    void loadNdrEvents()
-
-    return () => {
-      cancelled = true
-    }
-  }, [currentPage, refreshKey])
-
-  // Load live conversation metadata.
-  useEffect(() => {
-    let cancelled = false
-
-    async function loadConversations() {
-      setConversationLoading(true)
-      setConversationError('')
-
-      try {
-        const response = await fetch('/api/ops/conversations')
-
-        if (!response.ok) {
-          throw new Error(`Backend returned HTTP ${response.status}`)
-        }
-
-        const result: ConversationsResponse = await response.json()
-
-        if (!Array.isArray(result.data)) {
-          throw new Error('Invalid conversations response')
-        }
-
-        if (!cancelled) {
-          setConversations(result.data)
-          setConversationTotal(result.total)
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setConversationError(
-            err instanceof Error
-              ? err.message
-              : 'Unable to load conversations'
-          )
-        }
-      } finally {
-        if (!cancelled) {
-          setConversationLoading(false)
-        }
-      }
-    }
-
-    void loadConversations()
-
-    return () => {
-      cancelled = true
-    }
-  }, [refreshKey])
-
-  // Load shipment details when an NDR is opened.
-  useEffect(() => {
-    if (!selectedAwb) {
-      setSelectedShipment(null)
-      setShipmentError('')
-      return
-    }
-
-    const awb = selectedAwb
-    let cancelled = false
-
-    async function loadShipment() {
-      setShipmentLoading(true)
-      setShipmentError('')
-      setSelectedShipment(null)
-
-      try {
-        const response = await fetch(
-          `/api/ops/shipments/${encodeURIComponent(awb)}`
-        )
-
-        if (!response.ok) {
-          throw new Error(`Backend returned HTTP ${response.status}`)
-        }
-
-        const result: ShipmentDetails = await response.json()
-
-        if (!cancelled) {
-          setSelectedShipment(result)
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setShipmentError(
-            err instanceof Error
-              ? err.message
-              : 'Unable to load shipment details'
-          )
-        }
-      } finally {
-        if (!cancelled) {
-          setShipmentLoading(false)
-        }
-      }
-    }
-
-    void loadShipment()
-
-    return () => {
-      cancelled = true
-    }
-  }, [selectedAwb])
-
-  // Start a recovery conversation using the secure operations endpoint.
-  async function startRecovery(awb: string) {
-    if (startingRecoveryAwb) {
-      return
-    }
-
-    setStartingRecoveryAwb(awb)
-    setRecoveryError('')
-    setRecoveryNotice('')
-    setSelectedAwb(null)
-
-    try {
-      const response = await fetch('/api/ops/conversations', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ awb }),
+      })
+      .catch(e => {
+        if (!stop) setError(e.message)
+      })
+      .finally(() => {
+        if (!stop) setLoading(false)
       })
 
-      const result = await response.json()
-
-      if (!response.ok) {
-        throw new Error(
-          result.detail ?? `Backend returned HTTP ${response.status}`
-        )
-      }
-
-      const data = result as StartConversationResponse
-
-      setActiveConversationId(data.conversation_id)
-      setActiveConversationAwb(awb)
-
-      setChatMessages(
-        data.messages.map(message => ({
-          role: 'assistant',
-          text: message.text,
-        }))
-      )
-
-      setCustomerReply('')
-      setRecoveryNotice(`Recovery conversation started for ${awb}.`)
-      setActiveNav('Conversations')
-
-      setRefreshKey(value => value + 1)
-    } catch (err) {
-      setRecoveryError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to start recovery conversation'
-      )
-    } finally {
-      setStartingRecoveryAwb(null)
+    return () => {
+      stop = true
     }
-  }
+  }, [pg, refresh])
 
-  // Submit a simulated customer response to the existing evaluation API.
-  async function sendCustomerReply() {
-    const text = customerReply.trim()
+  useEffect(() => {
+    let stop = false
+    setConvLoading(true)
+    setConvError('')
 
-    if (!activeConversationId || !text || sendingReply) {
+    fetch('/api/ops/conversations')
+      .then(async r => {
+        if (!r.ok) throw Error(`Conversation request failed: HTTP ${r.status}`)
+        return r.json()
+      })
+      .then(d => {
+        if (!stop) setConvs(d.data ?? [])
+      })
+      .catch(e => {
+        if (!stop) setConvError(e.message)
+      })
+      .finally(() => {
+        if (!stop) setConvLoading(false)
+      })
+
+    return () => {
+      stop = true
+    }
+  }, [refresh])
+
+  useEffect(() => {
+    if (!awb) {
+      setShipment(null)
       return
     }
 
-    setSendingReply(true)
-    setRecoveryError('')
+    let stop = false
+    setShipLoading(true)
+    setShipError('')
+
+    fetch(`/api/ops/shipments/${encodeURIComponent(awb)}`)
+      .then(async r => {
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}))
+          throw Error(d.detail ?? `Shipment request failed: HTTP ${r.status}`)
+        }
+        return r.json()
+      })
+      .then(d => {
+        if (!stop) setShipment(d)
+      })
+      .catch(e => {
+        if (!stop) setShipError(e.message)
+      })
+      .finally(() => {
+        if (!stop) setShipLoading(false)
+      })
+
+    return () => {
+      stop = true
+    }
+  }, [awb])
+
+  useEffect(() => {
+    if (!localStorage.getItem('dellivery-tour-seen')) {
+      setTourOpen(true)
+    }
+  }, [])
+
+  const filtered = useMemo(
+    () =>
+      ndr.filter(
+        x =>
+          `${x.awb} ${x.brand} ${x.reason_code}`
+            .toLowerCase()
+            .includes(search.toLowerCase()) &&
+          (reasonFilter === 'ALL' || x.reason_code === reasonFilter) &&
+          (langFilter === 'ALL' ||
+            (x.preferred_language ?? 'unknown') === langFilter)
+      ),
+    [ndr, search, reasonFilter, langFilter]
+  )
+
+  const reasonCounts = reasons.map(code => ({
+    code,
+    count: ndr.filter(x => x.reason_code === code).length
+  }))
+
+  const states = Object.entries(
+    convs.reduce<Record<string, number>>(
+      (a, c) => ({ ...a, [c.state]: (a[c.state] ?? 0) + 1 }),
+      {}
+    )
+  )
+
+  const active = convs.find(c => c.conversation_id === activeId)
+  const latest = [...messages].reverse().find(m => m.role === 'assistant')
+
+  const suggestions: { label: string; value: string }[] =
+    active?.state === 'AWAITING_CONFIRMATION'
+      ? [
+          { label: 'YES', value: 'YES' },
+          { label: 'NO', value: 'NO' }
+        ]
+      : active?.reason_code === 'CUSTOMER_NOT_REACHABLE' &&
+          active?.state === 'AWAITING_CUSTOMER'
+        ? ({
+            hi: [
+              { label: 'हाँ, मैं डिलीवरी प्राप्त कर सकता/सकती हूँ', value: 'I am available to receive the delivery.' },
+              { label: 'नहीं, मैं उपलब्ध नहीं हूँ', value: 'I am not available.' }
+            ],
+            ta: [
+              { label: 'ஆம், நான் டெலிவரியைப் பெறத் தயாராக உள்ளேன்', value: 'I am available to receive the delivery.' },
+              { label: 'இல்லை, நான் இப்போது கிடைக்கவில்லை', value: 'I am not available.' }
+            ],
+            hinglish: [
+              { label: 'Haan, main delivery receive kar sakta/sakti hoon', value: 'I am available to receive the delivery.' },
+              { label: 'Nahi, main available nahi hoon', value: 'I am not available.' }
+            ]
+          }[active.language] ?? [
+            { label: 'Yes, I am available to receive the delivery.', value: 'I am available to receive the delivery.' },
+            { label: 'No, I am not available.', value: 'I am not available.' }
+          ])
+        : active?.state === 'COLLECTING_DETAILS' && latest &&
+            /date|slot|when|delivery time/i.test(latest.text)
+          ? [
+              { label: 'Tomorrow morning', value: 'Tomorrow morning' },
+              { label: 'Tomorrow afternoon', value: 'Tomorrow afternoon' },
+              { label: 'Tomorrow evening', value: 'Tomorrow evening' }
+            ]
+          : []
+
+  async function openConversation(conversationId: string, awbValue: string) {
+    setActiveId(conversationId)
+    setActiveAwb(awbValue)
+    setNotice('')
+    setMessages([])
+    setReply('')
+    setActionError('')
 
     try {
-      const response = await fetch(
-        `/api/eval/conversations/${encodeURIComponent(
-          activeConversationId
-        )}/messages`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ text }),
-        }
+      const r = await fetch(
+        `/api/ops/conversations/${encodeURIComponent(conversationId)}`
       )
+      const d = await r.json()
 
-      const result: CustomerMessageResponse = await response.json()
+      if (!r.ok) throw Error(d.detail ?? `HTTP ${r.status}`)
 
-      if (!response.ok) {
-        throw new Error(
-          (result as unknown as { detail?: string }).detail ??
-            `Backend returned HTTP ${response.status}`
-        )
-      }
-
-      setChatMessages(previous => [
-        ...previous,
-        { role: 'customer', text },
-        ...result.messages.map(message => ({
-          role: 'assistant' as const,
-          text: message.text,
-        })),
-      ])
-
-      setCustomerReply('')
-      setRefreshKey(value => value + 1)
-    } catch (err) {
-      setRecoveryError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to process customer reply'
+      setMessages(
+        (d.messages ?? []).map((m: {
+          role: 'assistant' | 'customer'
+          text: string
+          timestamp?: string
+        }) => ({
+          role: m.role,
+          text: m.text,
+          timestamp: m.timestamp
+        }))
       )
-    } finally {
-      setSendingReply(false)
+      setPage('Recovery Center')
+    } catch (e) {
+      setActionError(
+        e instanceof Error ? e.message : 'Unable to load conversation transcript'
+      )
     }
   }
 
-  const filteredShipments = ndrRecords.filter(item =>
-    `${item.awb} ${item.reason_code} ${item.brand} ${item.payment_mode}`
-      .toLowerCase()
-      .includes(search.toLowerCase())
-  )
+  async function start(awbValue: string) {
+    if (starting) return
 
-  const latestAgentMessage = [...chatMessages]
-    .reverse()
-    .find(message => message.role === 'assistant')
+    setStarting(awbValue)
+    setActionError('')
 
-  const suggestedReplies = latestAgentMessage
-    ? getSuggestedReplies(latestAgentMessage.text)
-    : []
+    try {
+      const r = await fetch('/api/ops/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ awb: awbValue })
+      })
 
-  const navigation = [
-    { label: 'Overview', icon: LayoutDashboard },
-    {
-      label: 'NDR Queue',
-      icon: Package,
-      count: totalNdr > 0 ? String(totalNdr) : undefined,
-    },
-    {
-      label: 'Conversations',
-      icon: MessageSquare,
-      count: String(conversationTotal),
-    },
-    { label: 'Shipments', icon: Truck },
-    { label: 'Customers', icon: Users },
-  ]
+      const d = await r.json()
+
+      if (!r.ok) throw Error(d.detail ?? `HTTP ${r.status}`)
+
+      setActiveId(d.conversation_id)
+      setActiveAwb(awbValue)
+      setMessages(
+        (d.messages ?? []).map((m: { text: string }) => ({
+          role: 'assistant' as const,
+          text: m.text
+        }))
+      )
+      setReply('')
+      setPage('Recovery Center')
+      setNotice(`Recovery simulation started for ${awbValue}.`)
+      setRefresh(v => v + 1)
+    } catch (e) {
+      setActionError(
+        e instanceof Error ? e.message : 'Unable to start recovery'
+      )
+    } finally {
+      setStarting('')
+    }
+  }
+
+  async function send() {
+    const text = reply.trim()
+    if (!text || !activeId || sending) return
+
+    setSending(true)
+    setActionError('')
+
+    try {
+      const r = await fetch(
+        `/api/eval/conversations/${encodeURIComponent(activeId)}/messages`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text })
+        }
+      )
+
+      const d = await r.json()
+
+      if (!r.ok) throw Error(d.detail ?? `HTTP ${r.status}`)
+
+      setMessages(p => [
+        ...p,
+        { role: 'customer', text },
+        ...(d.messages ?? []).map((m: { text: string }) => ({
+          role: 'assistant' as const,
+          text: m.text
+        }))
+      ])
+
+      setReply('')
+      setRefresh(v => v + 1)
+    } catch (e) {
+      setActionError(
+        e instanceof Error ? e.message : 'Unable to send reply'
+      )
+    } finally {
+      setSending(false)
+    }
+  }
+
+  function openTour() {
+    setTourStep(0)
+    setPage(tour[0].page)
+    setTourOpen(true)
+  }
+
+  function closeTour() {
+    setTourOpen(false)
+    setTourRect(null)
+    localStorage.setItem('dellivery-tour-seen', 'yes')
+  }
+
+  function moveTour(step: number) {
+    const nextStep = Math.max(0, Math.min(tour.length - 1, step))
+    setTourStep(nextStep)
+    setPage(tour[nextStep].page)
+  }
+
+  useEffect(() => {
+    if (!tourOpen) return
+
+    let frame = 0
+    let attempts = 0
+
+    const locate = () => {
+      const el = document.querySelector(tour[tourStep].target)
+
+      if (el) {
+        el.scrollIntoView({
+          block: 'nearest',
+          inline: 'nearest',
+          behavior: 'smooth'
+        })
+
+        requestAnimationFrame(() => {
+          setTourRect(el.getBoundingClientRect())
+        })
+        return
+      }
+
+      if (attempts++ < 8) {
+        frame = requestAnimationFrame(locate)
+      } else {
+        setTourRect(null)
+      }
+    }
+
+    const timer = window.setTimeout(locate, 140)
+
+    const onMove = () => {
+      const el = document.querySelector(tour[tourStep].target)
+      if (el) setTourRect(el.getBoundingClientRect())
+    }
+
+    window.addEventListener('resize', onMove)
+    window.addEventListener('scroll', onMove, true)
+
+    return () => {
+      window.clearTimeout(timer)
+      cancelAnimationFrame(frame)
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onMove, true)
+    }
+  }, [tourOpen, tourStep, page])
+
+  function shipmentLookup(e: React.FormEvent) {
+    e.preventDefault()
+    if (lookup.trim()) {
+      setAwb(lookup.trim().toUpperCase())
+    }
+  }
 
   return (
-    <div className="app-shell">
+    <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">
-            <Activity size={23} />
-          </div>
-
+          <div className="brand-mark"><Activity /></div>
           <div>
-            <div className="brand-name">
-              dellivery<span>.</span>
-            </div>
-            <div className="brand-caption">
-              NDR RESCUE PLATFORM
-            </div>
+            <b>dellivery<span>.</span></b>
+            <small>NDR RESCUE PLATFORM</small>
           </div>
         </div>
-
-        <div className="workspace-label">WORKSPACE</div>
 
         <div className="workspace">
-          <div className="workspace-avatar">D</div>
-          <div className="workspace-info">
+          <b>D</b>
+          <div>
             <strong>Demo Operations</strong>
-            <span>Sandbox environment</span>
+            <small>Sandbox workspace</small>
           </div>
-          <ChevronDown size={15} />
+          <i />
         </div>
 
-        <div className="nav-label">OPERATIONS</div>
+        {['WORKSPACE', 'INSIGHTS', 'SYSTEM'].map(g => (
+          <div className="nav-group" key={g}>
+            <label>{g}</label>
 
-        <nav className="navigation">
-          {navigation.map(item => {
-            const Icon = item.icon
+            {nav.filter(n => n.group === g).map(n => {
+              const Icon = n.icon
 
-            return (
-              <button
-                key={item.label}
-                className={`nav-item ${
-                  activeNav === item.label ? 'active' : ''
-                }`}
-                onClick={() => setActiveNav(item.label)}
-              >
-                <Icon size={18} />
-                <span>{item.label}</span>
+              const tourKey =
+                n.name === 'Overview' ? 'overview' :
+                n.name === 'NDR Queue' ? 'ndr' :
+                n.name === 'Recovery Center' ? 'recovery' :
+                n.name === 'Shipments' ? 'shipments' :
+                n.name === 'Analytics' ? 'analytics' :
+                n.name === 'Customers' ? 'customers' : 'settings'
 
-                {item.count && (
-                  <span className="nav-count">{item.count}</span>
-                )}
-              </button>
-            )
-          })}
-        </nav>
-
-        <div className="nav-label tools-label">MANAGEMENT</div>
-
-        <nav className="navigation">
-          <button
-            className={`nav-item ${
-              activeNav === 'Analytics' ? 'active' : ''
-            }`}
-            onClick={() => setActiveNav('Analytics')}
-          >
-            <Activity size={18} />
-            <span>Analytics</span>
-          </button>
-
-          <button
-            className={`nav-item ${
-              activeNav === 'Settings' ? 'active' : ''
-            }`}
-            onClick={() => setActiveNav('Settings')}
-          >
-            <Settings size={18} />
-            <span>Settings</span>
-          </button>
-        </nav>
+              return (
+                <button
+                  key={n.name}
+                  className={page === n.name ? 'active' : ''}
+                  onClick={() => setPage(n.name)}
+                  data-tour={`${tourKey}-nav`}
+                >
+                  <Icon size={17} />
+                  <span>{n.name}</span>
+                  {n.name === 'NDR Queue' && (
+                    <em>{total.toLocaleString('en-IN')}</em>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        ))}
 
         <div className="sidebar-bottom">
-          <div className="system-status">
-            <span className="status-dot" />
-            <div>
-              <strong>System operational</strong>
-              <small>Backend monitoring enabled</small>
-            </div>
-          </div>
-
-          <div className="profile">
-            <div className="profile-avatar">OP</div>
-            <div>
-              <strong>Operations Admin</strong>
-              <small>Administrator</small>
-            </div>
-            <ChevronDown size={15} />
+          <ShieldCheck size={17} />
+          <div>
+            <b>Sandbox connected</b>
+            <small>Live TMS reads enabled</small>
           </div>
         </div>
       </aside>
 
-      <main className="main-content">
+      <main className="main">
         <header className="topbar">
-          <div className="breadcrumb">
-            Workspace <span>/</span> <strong>{activeNav}</strong>
+          <div>
+            <span>Workspace</span> / <b>{page}</b>
           </div>
 
           <div className="top-actions">
-            <div className="environment">
-              <span />
-              SANDBOX
-            </div>
-
-            <button
-              className="icon-button"
-              aria-label="Notifications"
-            >
-              <Bell size={19} />
-              <i />
+            <span className="sandbox">● SANDBOX</span>
+            <button onClick={openTour}>
+              <CircleHelp size={16} /> Help
             </button>
-
-            <div className="top-avatar">OP</div>
+            <b className="avatar">OP</b>
           </div>
         </header>
 
-        <div className="page-content">
-          <section className="page-heading">
+        <div className="content">
+          <div className="heading">
             <div>
-              <div className="eyebrow">
-                OPERATIONS CENTER / SANDBOX ENVIRONMENT
-              </div>
-
-              <h1>
-                {activeNav === 'Overview'
-                  ? 'Operations overview'
-                  : activeNav}
-              </h1>
-
+              <small>DELIVERY OPERATIONS / SANDBOX ENVIRONMENT</small>
+              <h1>{page}</h1>
               <p>
-                Monitor delivery exceptions, customer recovery and
-                resolution performance.
+                {page === 'Overview'
+                  ? 'A clear view of delivery exceptions and recovery activity.'
+                  : page === 'NDR Queue'
+                    ? 'Review failed delivery attempts and initiate recovery.'
+                    : page === 'Recovery Center'
+                      ? 'Manage recovery workflows and simulated customer responses.'
+                      : page === 'Shipments'
+                        ? 'Look up shipment status and delivery timeline.'
+                        : page === 'Analytics'
+                          ? 'Current operational snapshots from available records.'
+                          : page === 'Customers'
+                            ? 'Language and delivery-reason mix in the loaded NDR page.'
+                            : 'Guidance and prototype information.'}
               </p>
             </div>
 
             <button
-              className="date-button"
-              onClick={() => setRefreshKey(value => value + 1)}
-              disabled={loading}
+              data-tour="refresh"
+              className="btn secondary"
+              onClick={() => setRefresh(v => v + 1)}
             >
-              <RefreshCw size={15} />
-              Refresh data
+              <RefreshCw size={15} /> Refresh
             </button>
-          </section>
-
-          <div className="demo-notice">
-            <Activity size={16} />
-            <span>
-              <strong>Live TMS connection</strong> — NDR queue
-              records are retrieved from the sandbox TMS API.
-              Analytics are illustrative and not live.
-            </span>
           </div>
 
-          {/* Conversations page */}
-          {activeNav === 'Conversations' ? (
-            <section className="panel queue-panel">
-              <div className="queue-heading">
-                <div>
-                  <h2>Customer conversations</h2>
-                  <p>
-                    Live conversation records from the recovery engine
-                  </p>
-                </div>
+          <div className="notice" data-tour="sandbox-notice">
+            <Activity size={17} />
+            <div>
+              <b>Sandbox TMS connected.</b> NDR and shipment data are read from
+              the sandbox TMS. Customer chat is simulated; no WhatsApp messages
+              are sent.
+            </div>
+          </div>
 
-                <span className="chart-period">
-                  {conversationTotal} TOTAL
-                </span>
+          {page === 'Overview' && (
+            <>
+              <div className="kpis">
+                <Kpi
+                  tour="ndr-kpi"
+                  label="NDR events"
+                  value={loading ? '…' : total.toLocaleString('en-IN')}
+                  sub="Total reported by TMS"
+                  icon={<Package />}
+                />
+                <Kpi
+                  tour="sessions-kpi"
+                  label="Recovery sessions"
+                  value={String(convs.length)}
+                  sub="In-memory demo sessions"
+                  icon={<MessageCircle />}
+                />
+                <Kpi
+                  tour="confirmation-kpi"
+                  label="Awaiting confirmation"
+                  value={String(convs.filter(c => c.state === 'AWAITING_CONFIRMATION').length)}
+                  sub="Customer decision required"
+                  icon={<Clock3 />}
+                />
+                <Kpi
+                  tour="escalated-kpi"
+                  label="Escalated"
+                  value={String(convs.filter(c => c.state === 'ESCALATED').length)}
+                  sub="Operator attention"
+                  icon={<AlertCircle />}
+                />
               </div>
 
-              {conversationLoading && (
-                <div className="empty-row">
-                  Loading conversations...
-                </div>
-              )}
+              <div className="two-col">
+                <section className="panel" data-tour="reason-breakdown">
+                  <PanelTitle
+                    title="NDR reason breakdown"
+                    subtitle={`Current loaded page · ${ndr.length} records`}
+                  />
+                  {reasonCounts.map(r => (
+                    <Bar
+                      key={r.code}
+                      label={reasonName(r.code)}
+                      count={r.count}
+                      max={ndr.length}
+                    />
+                  ))}
+                  <small className="muted">
+                    Snapshot of the current page, not full-dataset analytics.
+                  </small>
+                </section>
 
-              {!conversationLoading && conversationError && (
-                <div className="empty-row">
-                  Unable to load conversations: {conversationError}
-                </div>
-              )}
+                <section className="panel" data-tour="conversation-states">
+                  <PanelTitle
+                    title="Conversation states"
+                    subtitle="Current in-memory sessions"
+                  />
 
-              {!conversationLoading &&
-                !conversationError &&
-                conversations.length === 0 && (
-                  <div className="empty-row">
-                    <MessageSquare size={24} />
-                    <p>No conversations have been started yet.</p>
-                    <small>
-                      Start recovery from the NDR Queue.
-                    </small>
-                  </div>
-                )}
-
-              {!conversationLoading &&
-                !conversationError &&
-                conversations.length > 0 && (
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>SHIPMENT / AWB</th>
-                          <th>FAILURE REASON</th>
-                          <th>LANGUAGE</th>
-                          <th>STATE</th>
-                          <th>ACTION</th>
-                          <th>CONFIRMED</th>
-                          <th>OPTED OUT</th>
-                          <th>UPDATED</th>
-                        </tr>
-                      </thead>
-
-                      <tbody>
-                        {conversations.map(item => (
-                          <tr key={item.conversation_id}>
-                            <td>
-                              <strong className="awb">
-                                {item.awb}
-                              </strong>
-                            </td>
-
-                            <td>{formatReason(item.reason_code)}</td>
-
-                            <td>{formatLanguage(item.language)}</td>
-
-                            <td>
-                              {item.state.replaceAll('_', ' ')}
-                            </td>
-
-                            <td>
-                              {item.action === 'none'
-                                ? '—'
-                                : item.action.replaceAll('_', ' ')}
-                            </td>
-
-                            <td>
-                              {item.customer_confirmed ? 'Yes' : 'No'}
-                            </td>
-
-                            <td>
-                              {item.customer_opted_out ? 'Yes' : 'No'}
-                            </td>
-
-                            <td className="time-cell">
-                              {formatTime(item.updated_at)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-              {recoveryNotice && (
-                <div
-                  style={{
-                    marginTop: '18px',
-                    padding: '12px 16px',
-                    borderRadius: '8px',
-                    background: '#eaf8f2',
-                    color: '#176b50',
-                  }}
-                >
-                  {recoveryNotice}
-                </div>
-              )}
-
-              {recoveryError && (
-                <div
-                  style={{
-                    marginTop: '18px',
-                    padding: '12px 16px',
-                    borderRadius: '8px',
-                    background: '#fff0f0',
-                    color: '#a52b2b',
-                  }}
-                >
-                  {recoveryError}
-                </div>
-              )}
-
-              {/* Active customer conversation simulator */}
-              {activeConversationId && (
-                <div
-                  style={{
-                    marginTop: '24px',
-                    padding: '20px',
-                    border: '1px solid #e5e9f0',
-                    borderRadius: '12px',
-                    background: '#fff',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '12px',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <div>
-                      <h2 style={{ margin: 0 }}>
-                        Recovery conversation
-                      </h2>
-                      <p style={{ marginTop: '6px' }}>
-                        AWB: {activeConversationAwb}
-                      </p>
-                    </div>
-
-                    <span className="chart-period">
-                      ACTIVE SESSION
-                    </span>
-                  </div>
-
-                  {/* Chat history */}
-                  <div
-                    style={{
-                      marginTop: '18px',
-                      padding: '16px',
-                      minHeight: '180px',
-                      maxHeight: '360px',
-                      overflowY: 'auto',
-                      background: '#f5f7fb',
-                      borderRadius: '10px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '12px',
-                    }}
-                  >
-                    {chatMessages.map((message, index) => (
-                      <div
-                        key={`${index}-${message.role}`}
-                        style={{
-                          alignSelf:
-                            message.role === 'customer'
-                              ? 'flex-end'
-                              : 'flex-start',
-                          maxWidth: '85%',
-                          padding: '12px 14px',
-                          borderRadius: '10px',
-                          background:
-                            message.role === 'customer'
-                              ? '#e5edff'
-                              : '#ffffff',
-                          border: '1px solid #e2e7ef',
-                          color: '#182238',
-                          whiteSpace: 'pre-wrap',
-                          overflowWrap: 'anywhere',
-                        }}
-                      >
-                        <small
-                          style={{
-                            display: 'block',
-                            marginBottom: '5px',
-                            color: '#68758a',
-                            fontWeight: 600,
-                          }}
-                        >
-                          {message.role === 'customer'
-                            ? 'CUSTOMER'
-                            : 'RECOVERY AGENT'}
-                        </small>
-
-                        {message.text}
+                  {convLoading ? (
+                    <Loading />
+                  ) : convError ? (
+                    <ErrorBox text={convError} />
+                  ) : states.length ? (
+                    states.map(([s, n]) => (
+                      <div className="state-row" key={s}>
+                        <i className={s.toLowerCase()} />
+                        {stateName(s)}
+                        <b>{n}</b>
                       </div>
-                    ))}
-                  </div>
-
-                  {/* Dynamic customer response selector */}
-                  {suggestedReplies.length > 0 && (
-                    <div
-                      style={{
-                        marginTop: '16px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '8px',
-                      }}
-                    >
-                      <label
-                        htmlFor="suggested-customer-reply"
-                        style={{
-                          fontSize: '13px',
-                          fontWeight: 600,
-                          color: '#46536a',
-                        }}
-                      >
-                        Guided customer response
-                      </label>
-
-                      <select
-                        id="suggested-customer-reply"
-                        value=""
-                        onChange={event => {
-                          if (event.target.value) {
-                            setCustomerReply(event.target.value)
-                          }
-                        }}
-                        disabled={sendingReply}
-                        style={{
-                          width: '100%',
-                          padding: '12px',
-                          border: '1px solid #dce2ec',
-                          borderRadius: '8px',
-                          background: '#ffffff',
-                          color: '#182238',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <option value="">
-                          Select a suggested customer response
-                        </option>
-
-                        {suggestedReplies.map((reply, index) => (
-                          <option
-                            key={`${index}-${reply}`}
-                            value={reply}
-                          >
-                            {reply}
-                          </option>
-                        ))}
-                      </select>
-
-                      <small
-                        style={{
-                          color: '#788397',
-                          fontSize: '12px',
-                        }}
-                      >
-                        Select a response to fill the message box.
-                        Review it before sending.
-                      </small>
-                    </div>
+                    ))
+                  ) : (
+                    <Empty
+                      title="No recovery sessions"
+                      text="Start recovery from the NDR queue."
+                    />
                   )}
 
-                  {/* Manual customer message input */}
-                  <form
-                    onSubmit={event => {
-                      event.preventDefault()
-                      void sendCustomerReply()
-                    }}
-                    style={{
-                      display: 'flex',
-                      gap: '10px',
-                      marginTop: '14px',
-                    }}
+                  <button
+                    className="link"
+                    onClick={() => setPage('Recovery Center')}
                   >
-                    <input
-                      value={customerReply}
-                      onChange={event =>
-                        setCustomerReply(event.target.value)
-                      }
-                      placeholder="Enter or edit simulated customer reply..."
-                      disabled={sendingReply}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        padding: '12px',
-                        border: '1px solid #dce2ec',
-                        borderRadius: '8px',
-                      }}
-                    />
+                    Open Recovery Center <ArrowRight size={14} />
+                  </button>
+                </section>
+              </div>
 
-                    <button
-                      type="submit"
-                      className="view-all"
-                      disabled={
-                        sendingReply || !customerReply.trim()
-                      }
-                    >
-                      <Send size={14} />
-                      {sendingReply ? 'Sending...' : 'Send Reply'}
-                    </button>
-                  </form>
-
-                  <p
-                    style={{
-                      marginTop: '12px',
-                      fontSize: '12px',
-                      color: '#788397',
-                    }}
-                  >
-                    Simulation only: messages are submitted to the
-                    backend recovery engine. Selecting an option does
-                    not execute a TMS action. Explicit customer
-                    confirmation is required.
-                  </p>
-                </div>
-              )}
-            </section>
-          ) : (
-            <>
-              {/* Dashboard metrics */}
-              <section className="metrics-grid">
-                <Metric
-                  title="Total NDR events"
-                  value={
-                    loading
-                      ? '...'
-                      : totalNdr.toLocaleString('en-IN')
-                  }
-                  change="Live"
-                  positive
-                  icon={<Package size={19} />}
-                  color="blue"
-                  subtitle="TMS records"
+              <section className="panel table-panel" data-tour="recent-events">
+                <PanelTitle
+                  title="Recent NDR events"
+                  subtitle="Latest records from current TMS page"
                 />
-
-                <Metric
-                  title="Recovery rate"
-                  value="N/A"
-                  change="Pending"
-                  positive
-                  icon={<ShieldCheck size={19} />}
-                  color="green"
-                  subtitle="Awaiting resolution data"
-                />
-
-                <Metric
-                  title="Pending conversations"
-                  value="N/A"
-                  change="Pending"
-                  positive
-                  icon={<MessageSquare size={19} />}
-                  color="purple"
-                  subtitle="Conversation API required"
-                />
-
-                <Metric
-                  title="Escalations"
-                  value="N/A"
-                  change="Pending"
-                  positive={false}
-                  icon={<AlertTriangle size={19} />}
-                  color="orange"
-                  subtitle="Operations data required"
+                <NdrTable
+                  rows={ndr.slice(0, 8)}
+                  loading={loading}
+                  error={error}
+                  onDetails={setAwb}
+                  onStart={start}
+                  starting={starting}
                 />
               </section>
-
-              {/* Illustrative analytics */}
-              <section className="analytics-grid">
-                <div className="panel trend-panel">
-                  <div className="panel-heading">
-                    <div>
-                      <h2>Recovery performance</h2>
-                      <p>Illustrative weekly data — not live</p>
-                    </div>
-
-                    <span className="chart-period">DEMO</span>
-                  </div>
-
-                  <div className="chart-legend">
-                    <span>
-                      <i className="legend-blue" />
-                      NDR received
-                    </span>
-
-                    <span>
-                      <i className="legend-green" />
-                      Recovered
-                    </span>
-                  </div>
-
-                  <div className="trend-chart">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart
-                        data={trendData}
-                        margin={{
-                          top: 12,
-                          right: 10,
-                          left: -22,
-                          bottom: 0,
-                        }}
-                      >
-                        <defs>
-                          <linearGradient
-                            id="receivedFill"
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="1"
-                          >
-                            <stop
-                              offset="0%"
-                              stopColor="#4f7cff"
-                              stopOpacity={0.2}
-                            />
-                            <stop
-                              offset="95%"
-                              stopColor="#4f7cff"
-                              stopOpacity={0}
-                            />
-                          </linearGradient>
-
-                          <linearGradient
-                            id="recoveredFill"
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="1"
-                          >
-                            <stop
-                              offset="0%"
-                              stopColor="#20b89a"
-                              stopOpacity={0.2}
-                            />
-                            <stop
-                              offset="95%"
-                              stopColor="#20b89a"
-                              stopOpacity={0}
-                            />
-                          </linearGradient>
-                        </defs>
-
-                        <CartesianGrid
-                          stroke="#edf0f5"
-                          strokeDasharray="3 4"
-                          vertical={false}
-                        />
-
-                        <XAxis
-                          dataKey="day"
-                          tick={{ fill: '#8993a5', fontSize: 12 }}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-
-                        <YAxis
-                          tick={{ fill: '#8993a5', fontSize: 11 }}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-
-                        <Tooltip />
-
-                        <Area
-                          type="monotone"
-                          dataKey="received"
-                          stroke="#4f7cff"
-                          strokeWidth={2.5}
-                          fill="url(#receivedFill)"
-                        />
-
-                        <Area
-                          type="monotone"
-                          dataKey="recovered"
-                          stroke="#20b89a"
-                          strokeWidth={2.5}
-                          fill="url(#recoveredFill)"
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-
-                <div className="panel reasons-panel">
-                  <div className="panel-heading">
-                    <div>
-                      <h2>NDR reason breakdown</h2>
-                      <p>Illustrative distribution — not live</p>
-                    </div>
-                  </div>
-
-                  <div className="reason-chart">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={reasons}
-                          dataKey="value"
-                          nameKey="name"
-                          innerRadius={60}
-                          outerRadius={86}
-                          paddingAngle={4}
-                          stroke="none"
-                        >
-                          {reasons.map(item => (
-                            <Cell
-                              key={item.name}
-                              fill={item.color}
-                            />
-                          ))}
-                        </Pie>
-
-                        <Tooltip
-                          formatter={value => `${value}%`}
-                        />
-                      </PieChart>
-                    </ResponsiveContainer>
-
-                    <div className="donut-center">
-                      <strong>100%</strong>
-                      <span>Demo events</span>
-                    </div>
-                  </div>
-
-                  <div className="reason-legend">
-                    {reasons.map(item => (
-                      <div
-                        className="reason-row"
-                        key={item.name}
-                      >
-                        <span>
-                          <i style={{ background: item.color }} />
-                          {item.name}
-                        </span>
-                        <strong>{item.value}%</strong>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </section>
-
-              {/* NDR queue */}
-              <section className="panel queue-panel">
-                <div className="queue-heading">
-                  <div>
-                    <h2>Recent NDR events</h2>
-                    <p>Live delivery exceptions from the TMS</p>
-                  </div>
-
-                  <div className="queue-actions">
-                    <div className="search-box">
-                      <Search size={16} />
-
-                      <input
-                        value={search}
-                        onChange={event =>
-                          setSearch(event.target.value)
-                        }
-                        placeholder="Search AWB or reason..."
-                      />
-                    </div>
-
-                    <button
-                      className="view-all"
-                      onClick={() => {
-                        setActiveNav('NDR Queue')
-                        setSearch('')
-                      }}
-                    >
-                      View all
-                      <ArrowUpRight size={15} />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>SHIPMENT / AWB</th>
-                        <th>FAILURE REASON</th>
-                        <th>LANGUAGE</th>
-                        <th>STATUS</th>
-                        <th>UPDATED</th>
-                        <th>ACTION</th>
-                      </tr>
-                    </thead>
-
-                    <tbody>
-                      {loading && (
-                        <tr>
-                          <td colSpan={6} className="empty-row">
-                            Loading live NDR records...
-                          </td>
-                        </tr>
-                      )}
-
-                      {!loading && error && (
-                        <tr>
-                          <td colSpan={6} className="empty-row">
-                            Unable to load NDR records: {error}
-                          </td>
-                        </tr>
-                      )}
-
-                      {!loading &&
-                        !error &&
-                        filteredShipments.map(item => (
-                          <tr key={item.ndr_id}>
-                            <td>
-                              <strong className="awb">
-                                {item.awb}
-                              </strong>
-
-                              <small>
-                                {item.brand} · Attempt {item.attempt_no}
-                              </small>
-                            </td>
-
-                            <td>{formatReason(item.reason_code)}</td>
-
-                            <td>
-                              {formatLanguage(item.preferred_language)}
-                            </td>
-
-                            <td>
-                              <button
-                                type="button"
-                                className="status-pill info"
-                                onClick={() =>
-                                  setSelectedAwb(item.awb)
-                                }
-                                style={{
-                                  cursor: 'pointer',
-                                  border: 'none',
-                                  font: 'inherit',
-                                  backgroundColor: 'transparent',
-                                }}
-                              >
-                                <Clock3 size={13} />
-                                Open NDR
-                              </button>
-                            </td>
-
-                            <td className="time-cell">
-                              {formatTime(item.attempted_at)}
-                            </td>
-
-                            <td>
-                              <button
-                                type="button"
-                                className="view-all"
-                                disabled={startingRecoveryAwb !== null}
-                                onClick={() =>
-                                  void startRecovery(item.awb)
-                                }
-                                style={{
-                                  opacity:
-                                    startingRecoveryAwb === item.awb
-                                      ? 0.6
-                                      : 1,
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {startingRecoveryAwb === item.awb
-                                  ? 'Starting...'
-                                  : 'Start Recovery'}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-
-                      {!loading &&
-                        !error &&
-                        filteredShipments.length === 0 && (
-                          <tr>
-                            <td colSpan={6} className="empty-row">
-                              No matching NDR records found.
-                            </td>
-                          </tr>
-                        )}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="table-footer">
-                  <span>
-                    Showing {filteredShipments.length} of{' '}
-                    {totalNdr.toLocaleString('en-IN')} NDR records
-                  </span>
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: '12px',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <button
-                      className="view-all"
-                      disabled={currentPage === 1 || loading}
-                      onClick={() =>
-                        setCurrentPage(page =>
-                          Math.max(1, page - 1)
-                        )
-                      }
-                    >
-                      Previous
-                    </button>
-
-                    <span>Page {currentPage}</span>
-
-                    <button
-                      className="view-all"
-                      disabled={nextPage === null || loading}
-                      onClick={() =>
-                        setCurrentPage(nextPage ?? currentPage)
-                      }
-                    >
-                      Next
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              <footer className="footer">
-                <span>© 2026 Dellivery NDR Rescue</span>
-
-                <span>
-                  AI-assisted delivery recovery
-                  <b> • </b>
-                  Sandbox environment
-                </span>
-              </footer>
             </>
           )}
+
+          {page === 'NDR Queue' && (
+            <section className="panel table-panel">
+              <div className="filters">
+                <div className="search" data-tour="ndr-search">
+                  <Search size={16} />
+                  <input
+                    value={search}
+                    onChange={e => setSearch(e.target.value)}
+                    placeholder="Search AWB, brand or reason"
+                  />
+                </div>
+
+                <label data-tour="reason-filter">
+                  <Filter size={14} />
+                  <select
+                    value={reasonFilter}
+                    onChange={e => setReasonFilter(e.target.value)}
+                  >
+                    <option value="ALL">All reasons</option>
+                    {reasons.map(r => (
+                      <option key={r} value={r}>{reasonName(r)}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label data-tour="language-filter">
+                  <Users size={14} />
+                  <select
+                    value={langFilter}
+                    onChange={e => setLangFilter(e.target.value)}
+                  >
+                    <option value="ALL">All languages</option>
+                    {['en', 'hi', 'ta', 'unknown'].map(l => (
+                      <option key={l} value={l}>{langName(l)}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div data-tour="ndr-table">
+                <NdrTable
+                  rows={filtered}
+                  loading={loading}
+                  error={error}
+                  onDetails={setAwb}
+                  onStart={start}
+                  starting={starting}
+                />
+              </div>
+
+              <div className="pagination" data-tour="pagination">
+                <span>
+                  Page {pg} · {filtered.length} shown · {total.toLocaleString('en-IN')} total
+                </span>
+                <div>
+                  <button
+                    disabled={pg === 1 || loading}
+                    onClick={() => setPg(p => p - 1)}
+                  >
+                    <ChevronLeft size={14} /> Previous
+                  </button>
+                  <button
+                    disabled={!next || loading}
+                    onClick={() => setPg(next ?? pg)}
+                  >
+                    Next <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {page === 'Recovery Center' && (
+            <div className="recovery">
+              <section className="panel sessions" data-tour="session-list">
+                <PanelTitle
+                  title="Recovery sessions"
+                  subtitle={`${convs.length} in-memory sessions`}
+                />
+
+                {convLoading ? (
+                  <Loading />
+                ) : convError ? (
+                  <ErrorBox text={convError} />
+                ) : convs.length ? (
+                  convs.map(c => (
+                    <button
+                      key={c.conversation_id}
+                      className={activeId === c.conversation_id ? 'chosen' : ''}
+                      onClick={() => {
+                        void openConversation(c.conversation_id, c.awb)
+                      }}
+                    >
+                      <b>{c.awb}</b>
+                      <small>
+                        {reasonName(c.reason_code)} · {langName(c.language)}
+                      </small>
+                      <em>{stateName(c.state)}</em>
+                    </button>
+                  ))
+                ) : (
+                  <Empty
+                    title="No sessions"
+                    text="Start a recovery from the NDR queue."
+                  />
+                )}
+              </section>
+
+              <section className="panel chat">
+                <div className="chat-head" data-tour="chat-head">
+                  <div>
+                    <h2>{activeAwb || 'No active conversation'}</h2>
+                    <p>
+                      {active
+                        ? `Workflow: ${stateName(active.state)} · Action: ${stateName(active.action)}`
+                        : 'Start a recovery from the NDR Queue.'}
+                    </p>
+                  </div>
+                </div>
+
+                {notice && (
+                  <div className="success">
+                    <CheckCircle2 size={15} /> {notice}
+                  </div>
+                )}
+
+                {!activeId ? (
+                  <Empty
+                    title="Select or start a recovery"
+                    text="This panel simulates customer replies against the backend workflow engine."
+                  />
+                ) : (
+                  <>
+                    <div className="transcript" data-tour="transcript">
+                      {messages.length ? (
+                        messages.map((m, i) => (
+                          <div key={i} className={`bubble ${m.role}`}>
+                            <small>
+                              {m.role === 'customer'
+                                ? 'CUSTOMER'
+                                : 'RECOVERY AGENT'}
+                            </small>
+                            {m.text}
+                          </div>
+                        ))
+                      ) : (
+                        <Empty
+                          title="No messages yet"
+                          text="Messages for this recovery session will appear here."
+                        />
+                      )}
+                    </div>
+
+                    {suggestions.length > 0 && (
+                      <div className="suggestions" data-tour="suggestions">
+                        <small>Suggested replies</small>
+                        <label className="response-picker">
+                          <span>Choose a quick response</span>
+                          <select
+                            aria-label="Choose a suggested customer response"
+                            defaultValue=""
+                            onChange={e => {
+                              if (e.target.value) setReply(e.target.value)
+                              e.target.value = ''
+                            }}
+                          >
+                            <option value="" disabled>Select a response…</option>
+                            {suggestions.map(s => (
+                              <option key={s.value} value={s.value}>{s.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="suggestion-chips">
+                          {suggestions.map(s => (
+                            <button type="button" key={s.value} onClick={() => setReply(s.value)}>
+                              {s.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <form
+                      className="composer"
+                      data-tour="composer"
+                      onSubmit={e => {
+                        e.preventDefault()
+                        void send()
+                      }}
+                    >
+                      <input
+                        value={reply}
+                        onChange={e => setReply(e.target.value)}
+                        placeholder="Enter simulated customer response…"
+                        disabled={sending}
+                      />
+                      <button
+                        className="btn primary"
+                        disabled={sending || !reply.trim()}
+                      >
+                        <Send size={14} /> Send reply
+                      </button>
+                    </form>
+
+                    {active && (
+                      <div className="facts" data-tour="session-facts">
+                        <span>
+                          Confirmed: <b>{active.customer_confirmed ? 'Yes' : 'No'}</b>
+                        </span>
+                        <span>
+                          Opted out: <b>{active.customer_opted_out ? 'Yes' : 'No'}</b>
+                        </span>
+                        <span>
+                          Reminders: <b>{active.reminder_count}</b>
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {actionError && <ErrorBox text={actionError} />}
+
+                <div className="warning">
+                  <ShieldCheck size={15} />
+                  A simulated affirmative confirmation can trigger a sandbox TMS
+                  write. Use only a designated test shipment.
+                </div>
+              </section>
+            </div>
+          )}
+
+          {page === 'Shipments' && (
+            <section className="panel lookup">
+              <PanelTitle
+                title="Shipment lookup"
+                subtitle="Enter an AWB to retrieve privacy-safe shipment details"
+              />
+
+              <form data-tour="shipment-search" onSubmit={shipmentLookup}>
+                <div className="search">
+                  <Search size={16} />
+                  <input
+                    value={lookup}
+                    onChange={e => setLookup(e.target.value)}
+                    placeholder="Enter airway bill number (AWB)"
+                  />
+                </div>
+                <button className="btn primary">
+                  Find shipment <ArrowRight size={14} />
+                </button>
+              </form>
+
+              <ShipmentView
+                data={shipment}
+                loading={shipLoading}
+                error={shipError}
+              />
+            </section>
+          )}
+
+          {page === 'Analytics' && (
+            <>
+              <div className="kpis" data-tour="analytics-kpis">
+                <Kpi
+                  label="Loaded NDR records"
+                  value={String(ndr.length)}
+                  sub="Current page only"
+                  icon={<Package />}
+                />
+                <Kpi
+                  label="Sessions in memory"
+                  value={String(convs.length)}
+                  sub="Since backend startup"
+                  icon={<MessageCircle />}
+                />
+                <Kpi
+                  label="Resolved sessions"
+                  value={String(convs.filter(c => c.state === 'RESOLVED').length)}
+                  sub="Workflow marked resolved"
+                  icon={<CheckCircle2 />}
+                />
+                <Kpi
+                  label="Escalated sessions"
+                  value={String(convs.filter(c => c.state === 'ESCALATED').length)}
+                  sub="Needs review"
+                  icon={<AlertCircle />}
+                />
+              </div>
+
+              <div className="two-col">
+                <section className="panel" data-tour="analytics-reasons">
+                  <PanelTitle
+                    title="NDR reason distribution"
+                    subtitle="Current loaded page"
+                  />
+                  {reasonCounts.map(r => (
+                    <Bar
+                      key={r.code}
+                      label={reasonName(r.code)}
+                      count={r.count}
+                      max={ndr.length}
+                    />
+                  ))}
+                </section>
+
+                <section className="panel">
+                  <PanelTitle
+                    title="Conversation states"
+                    subtitle="In-memory sessions"
+                  />
+                  {states.length ? (
+                    states.map(([s, n]) => (
+                      <div className="state-row" key={s}>
+                        {stateName(s)} <b>{n}</b>
+                      </div>
+                    ))
+                  ) : (
+                    <Empty
+                      title="No conversation data"
+                      text="Start a recovery session to populate this view."
+                    />
+                  )}
+                </section>
+              </div>
+
+              <div className="notice warn" data-tour="analytics-limits">
+                <AlertCircle size={16} />
+                Historical trends, verified recovery rate, revenue saved and cost
+                avoidance are unavailable from the current API. No illustrative
+                values are displayed.
+              </div>
+            </>
+          )}
+
+          {page === 'Customers' && (
+            <div className="two-col">
+              <section className="panel" data-tour="customer-language">
+                <PanelTitle
+                  title="Language distribution"
+                  subtitle={`Current NDR page · ${ndr.length} records`}
+                />
+                {Object.entries(
+                  ndr.reduce<Record<string, number>>((a, c) => {
+                    const k = c.preferred_language ?? 'unknown'
+                    a[k] = (a[k] ?? 0) + 1
+                    return a
+                  }, {})
+                )
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([l, n]) => (
+                    <Bar
+                      key={l}
+                      label={langName(l)}
+                      count={n}
+                      max={ndr.length}
+                    />
+                  ))}
+              </section>
+
+              <section className="panel" data-tour="customer-reasons">
+                <PanelTitle
+                  title="Delivery reasons"
+                  subtitle="Current NDR page"
+                />
+                {reasonCounts.map(r => (
+                  <div className="state-row" key={r.code}>
+                    {reasonName(r.code)} <b>{r.count}</b>
+                  </div>
+                ))}
+              </section>
+            </div>
+          )}
+
+          {page === 'Settings & Help' && (
+            <div className="two-col">
+              <section className="panel" data-tour="replay-tour">
+                <PanelTitle
+                  title="Guided product tour"
+                  subtitle="Learn the operations workspace"
+                />
+                <p className="muted">
+                  Take an interactive tour of the workspace, NDR queue, recovery
+                  simulation and shipment lookup.
+                </p>
+                <button className="btn primary" onClick={openTour}>
+                  Start guided tour <ArrowRight size={14} />
+                </button>
+              </section>
+
+              <section className="panel" data-tour="safety-boundaries">
+                <PanelTitle
+                  title="Safety and prototype boundaries"
+                  subtitle="What this demo does and does not do"
+                />
+                <ul className="help-list">
+                  <li>Explicit customer confirmation is required before a TMS action.</li>
+                  <li>STOP prevents pending delivery actions from being executed.</li>
+                  <li>Customer chat is simulated; no real messages are sent.</li>
+                  <li>Conversation state is in memory and is lost on backend restart.</li>
+                  <li>Historical analytics and verified recovery-rate reporting are not implemented.</li>
+                  <li>Shipment views exclude customer contact and address details.</li>
+                </ul>
+              </section>
+            </div>
+          )}
+
+          <footer>
+            © 2026 Dellivery NDR Rescue
+            <span>Sandbox operations prototype</span>
+          </footer>
         </div>
       </main>
 
-      {/* Shipment details drawer */}
-      {selectedAwb && (
-        <div
-          className="shipment-overlay"
-          onClick={() => setSelectedAwb(null)}
-        >
-          <section
-            className="shipment-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="shipment-title"
-            onClick={event => event.stopPropagation()}
-          >
-            <div className="shipment-drawer-header">
-              <div>
-                <span className="eyebrow">SHIPMENT DETAILS</span>
-                <h2 id="shipment-title">NDR recovery record</h2>
-                <p>{selectedAwb}</p>
-              </div>
-
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Close shipment details"
-                onClick={() => setSelectedAwb(null)}
-              >
-                ×
+      {awb && page !== 'Shipments' && (
+        <div className="overlay" onClick={() => setAwb('')}>
+          <aside className="drawer" onClick={e => e.stopPropagation()}>
+            <div className="drawer-head">
+              <h2>Shipment details</h2>
+              <button onClick={() => setAwb('')}>
+                <X size={17} />
               </button>
             </div>
 
-            {shipmentLoading && (
-              <div className="shipment-message">
-                Loading shipment details...
+            <ShipmentView
+              data={shipment}
+              loading={shipLoading}
+              error={shipError}
+            />
+
+            <button
+              className="btn primary full"
+              onClick={() => void start(awb)}
+              disabled={!!starting}
+            >
+              {starting ? 'Starting…' : 'Start recovery'}
+              <ArrowRight size={14} />
+            </button>
+          </aside>
+        </div>
+      )}
+
+      {tourOpen && (
+        <div className="tour-layer">
+          <div className="tour-shade" />
+
+          {tourRect && (
+            <>
+              <div
+                className="tour-spotlight"
+                style={{
+                  top: Math.max(8, tourRect.top - 7),
+                  left: Math.max(8, tourRect.left - 7),
+                  width: Math.min(window.innerWidth - 16, tourRect.width + 14),
+                  height: Math.min(window.innerHeight - 16, tourRect.height + 14)
+                }}
+              />
+
+              <div
+                className="tour-cursor"
+                style={{
+                  left: Math.min(
+                    window.innerWidth - 34,
+                    Math.max(8, tourRect.left + Math.min(tourRect.width * 0.72, 90))
+                  ),
+                  top: Math.min(
+                    window.innerHeight - 38,
+                    Math.max(8, tourRect.top + Math.min(tourRect.height * 0.7, 38))
+                  )
+                }}
+              >
+                ➤
               </div>
-            )}
+            </>
+          )}
 
-            {shipmentError && (
-              <div className="shipment-error">
-                Unable to load shipment: {shipmentError}
+          <section
+            className="tour-coach"
+            style={
+              tourRect
+                ? {
+                    left: Math.min(
+                      Math.max(16, tourRect.left),
+                      Math.max(16, window.innerWidth - 390)
+                    ),
+                    top:
+                      tourRect.bottom + 266 > window.innerHeight
+                        ? Math.max(16, tourRect.top - 260)
+                        : Math.min(window.innerHeight - 250, tourRect.bottom + 16)
+                  }
+                : {
+                    left: '50%',
+                    top: '50%',
+                    transform: 'translate(-50%, -50%)'
+                  }
+            }
+          >
+            <div className="tour-top">
+              <b><Compass size={15} /> INTERACTIVE PRODUCT TOUR</b>
+              <button aria-label="Close tour" onClick={closeTour}>
+                <X size={17} />
+              </button>
+            </div>
+
+            <div className="progress">
+              {tour.map((_, i) => (
+                <i key={i} className={i <= tourStep ? 'done' : ''} />
+              ))}
+            </div>
+
+            <small>
+              STEP {tourStep + 1} OF {tour.length} · {tour[tourStep].page.toUpperCase()}
+            </small>
+
+            <h2>{tour[tourStep].title}</h2>
+            <p>{tour[tourStep].body}</p>
+
+            <div className="tour-actions">
+              <button className="link" onClick={closeTour}>Skip tour</button>
+
+              <div>
+                <button
+                  disabled={!tourStep}
+                  onClick={() => moveTour(tourStep - 1)}
+                >
+                  Back
+                </button>
+
+                <button
+                  className="btn primary"
+                  onClick={() =>
+                    tourStep === tour.length - 1
+                      ? closeTour()
+                      : moveTour(tourStep + 1)
+                  }
+                >
+                  {tourStep === tour.length - 1 ? 'Finish tour' : 'Next'}
+                  <ArrowRight size={14} />
+                </button>
               </div>
-            )}
-
-            {selectedShipment && (
-              <div className="shipment-drawer-body">
-                <div className="shipment-status-card">
-                  <span>SHIPMENT STATUS</span>
-                  <strong>{selectedShipment.status}</strong>
-                  <small>
-                    {selectedShipment.brand} · {selectedShipment.awb}
-                  </small>
-                </div>
-
-                <h3>Shipment overview</h3>
-
-                <div className="shipment-detail-grid">
-                  <div className="shipment-detail-item">
-                    <span>Payment mode</span>
-                    <strong>{selectedShipment.payment_mode}</strong>
-                  </div>
-
-                  <div className="shipment-detail-item">
-                    <span>COD amount</span>
-                    <strong>
-                      ₹{selectedShipment.cod_amount.toLocaleString('en-IN')}
-                    </strong>
-                  </div>
-
-                  <div className="shipment-detail-item">
-                    <span>Customer opt-out</span>
-                    <strong>
-                      {selectedShipment.opted_out ? 'Yes' : 'No'}
-                    </strong>
-                  </div>
-
-                  <div className="shipment-detail-item">
-                    <span>Next attempt</span>
-                    <strong>
-                      {selectedShipment.next_attempt
-                        ? typeof selectedShipment.next_attempt === 'string'
-                          ? selectedShipment.next_attempt
-                          : [
-                              selectedShipment.next_attempt.date,
-                              selectedShipment.next_attempt.slot,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ') || 'Not scheduled'
-                        : 'Not scheduled'}
-                    </strong>
-                  </div>
-                </div>
-
-                <h3>Delivery timeline</h3>
-
-                {selectedShipment.timeline.length === 0 ? (
-                  <p className="shipment-message">
-                    No timeline events available.
-                  </p>
-                ) : (
-                  <div className="shipment-timeline">
-                    {selectedShipment.timeline.map((event, index) => (
-                      <div
-                        className="shipment-timeline-item"
-                        key={`${event.at}-${index}`}
-                      >
-                        <span className="timeline-dot" />
-
-                        <div>
-                          <strong>
-                            {event.event.replaceAll('_', ' ')}
-                          </strong>
-
-                          <small>
-                            {formatDateTime(event.at)}
-                          </small>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <p className="shipment-privacy-note">
-                  Customer contact and address information are intentionally
-                  excluded from this operations view.
-                </p>
-              </div>
-            )}
+            </div>
           </section>
         </div>
       )}
@@ -1634,52 +1479,240 @@ function App() {
   )
 }
 
-function Metric({
-  title,
+function Kpi({
+  label,
   value,
-  change,
-  positive,
+  sub,
   icon,
-  color,
-  subtitle,
+  tour
+}: {
+  label: string
+  value: string
+  sub: string
+  icon: React.ReactNode
+  tour?: string
+}) {
+  return (
+    <div className="kpi" data-tour={tour}>
+      <div>{icon}</div>
+      <span>{label}</span>
+      <b>{value}</b>
+      <small>{sub}</small>
+    </div>
+  )
+}
+
+function PanelTitle({
+  title,
+  subtitle
 }: {
   title: string
-  value: string
-  change: string
-  positive: boolean
-  icon: React.ReactNode
-  color: string
   subtitle: string
 }) {
   return (
-    <div className="metric-card">
-      <div className="metric-top">
-        <span>{title}</span>
-        <div className={`metric-icon ${color}`}>
-          {icon}
-        </div>
-      </div>
-
-      <div className="metric-value">{value}</div>
-
-      <div className="metric-bottom">
-        <span
-          className={
-            positive ? 'change positive' : 'change negative'
-          }
-        >
-          {positive ? (
-            <ArrowUpRight size={14} />
-          ) : (
-            <ArrowDownRight size={14} />
-          )}
-          {change}
-        </span>
-
-        <span className="metric-subtitle">{subtitle}</span>
+    <div className="panel-title">
+      <div>
+        <h2>{title}</h2>
+        <p>{subtitle}</p>
       </div>
     </div>
   )
 }
 
-export default App
+function Bar({
+  label,
+  count,
+  max
+}: {
+  label: string
+  count: number
+  max: number
+}) {
+  return (
+    <div className="bar">
+      <div>
+        <span>{label}</span>
+        <b>{count}</b>
+      </div>
+      <i>
+        <em style={{ width: `${max ? (count / max) * 100 : 0}%` }} />
+      </i>
+    </div>
+  )
+}
+
+function Loading() {
+  return (
+    <div className="empty">
+      <RefreshCw size={18} /> Loading…
+    </div>
+  )
+}
+
+function ErrorBox({ text }: { text: string }) {
+  return (
+    <div className="error">
+      <AlertCircle size={15} /> {text}
+    </div>
+  )
+}
+
+function Empty({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="empty">
+      <Package size={21} />
+      <b>{title}</b>
+      <span>{text}</span>
+    </div>
+  )
+}
+
+function NdrTable({
+  rows,
+  loading,
+  error,
+  onDetails,
+  onStart,
+  starting
+}: {
+  rows: NDR[]
+  loading: boolean
+  error: string
+  onDetails: (s: string) => void
+  onStart: (s: string) => void
+  starting: string
+}) {
+  if (loading) return <Loading />
+  if (error) return <ErrorBox text={error} />
+
+  if (!rows.length) {
+    return (
+      <Empty
+        title="No matching NDR events"
+        text="Try changing your search or filters."
+      />
+    )
+  }
+
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>SHIPMENT / AWB</th>
+            <th>DELIVERY REASON</th>
+            <th>LANGUAGE</th>
+            <th>PAYMENT</th>
+            <th>ATTEMPTED</th>
+            <th>ACTION</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          {rows.map(r => (
+            <tr key={r.ndr_id}>
+              <td>
+                <button className="awb" onClick={() => onDetails(r.awb)}>
+                  {r.awb}
+                </button>
+                <small>{r.brand} · Attempt {r.attempt_no}</small>
+              </td>
+              <td>{reasonName(r.reason_code)}</td>
+              <td>{langName(r.preferred_language)}</td>
+              <td>{r.payment_mode}</td>
+              <td>{dateText(r.attempted_at)}</td>
+              <td>
+                <button className="mini" onClick={() => onDetails(r.awb)}>
+                  Details
+                </button>{' '}
+                <button
+                  className="mini primary"
+                  disabled={!!starting}
+                  onClick={() => onStart(r.awb)}
+                >
+                  {starting === r.awb ? 'Starting…' : 'Recover'}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function ShipmentView({
+  data,
+  loading,
+  error
+}: {
+  data: Shipment | null
+  loading: boolean
+  error: string
+}) {
+  if (loading) return <Loading />
+  if (error) return <ErrorBox text={error} />
+
+  if (!data) {
+    return (
+      <Empty
+        title="No shipment selected"
+        text="Enter an AWB or choose a shipment from the NDR queue."
+      />
+    )
+  }
+
+  const next = data.next_attempt
+    ? typeof data.next_attempt === 'string'
+      ? data.next_attempt
+      : [data.next_attempt.date, data.next_attempt.slot]
+          .filter(Boolean)
+          .join(' · ')
+    : 'Not scheduled'
+
+  return (
+    <div className="shipment-view">
+      <div className="shipment-hero">
+        <small>SHIPMENT STATUS</small>
+        <b>{stateName(data.status)}</b>
+        <span>{data.brand} · {data.awb}</span>
+      </div>
+
+      <div className="shipment-facts">
+        <div>
+          Payment mode
+          <b>{data.payment_mode}</b>
+        </div>
+        <div>
+          COD amount
+          <b>₹{data.cod_amount.toLocaleString('en-IN')}</b>
+        </div>
+        <div>
+          Next attempt
+          <b>{next || 'Not scheduled'}</b>
+        </div>
+        <div>
+          Customer opted out
+          <b>{data.opted_out ? 'Yes' : 'No'}</b>
+        </div>
+      </div>
+
+      <h3>Delivery timeline</h3>
+
+      {data.timeline.length ? (
+        data.timeline.map((t, i) => (
+          <div className="timeline" key={i}>
+            <b>{stateName(t.event)}</b>
+            <small>{dateText(t.at)}</small>
+          </div>
+        ))
+      ) : (
+        <p className="muted">No timeline events available.</p>
+      )}
+
+      <p className="muted">
+        <ShieldCheck size={13} /> Customer contact and address details are excluded.
+      </p>
+    </div>
+  )
+}

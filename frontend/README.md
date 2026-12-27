@@ -1,32 +1,66 @@
-# React + TypeScript + Vite
+﻿# Dellivery NDR Rescue — Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React and TypeScript operations dashboard for the Dellivery NDR Rescue prototype.
 
-Currently, two official plugins are available:
+## Technology
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- React
+- TypeScript
+- Vite
+- Lucide React
+- Recharts dependency
 
-## React Compiler
+## Requirements
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- Node.js
+- npm
 
-## Expanding the Oxlint configuration
+## Installation
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+From this directory:
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```powershell
+npm install
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Development
+
+```powershell
+npm run dev
+```
+
+Open the local address displayed by Vite.
+
+## Production build
+
+```powershell
+npm run build
+```
+
+This runs the TypeScript build followed by the Vite production build.
+
+## Lint
+
+```powershell
+npm run lint
+```
+
+## Preview production build
+
+```powershell
+npm run preview
+```
+
+## Main interface areas
+
+The dashboard includes operational overview, NDR queue, recovery center, shipment views, analytics and settings/help navigation.
+
+The Recovery Center provides session selection, conversation history, workflow status and customer-response interaction within the prototype.
+
+## Integration note
+
+The customer conversation interface is simulated. It should not be described as a deployed WhatsApp or other live customer messaging integration.
+
+The dashboard's available metrics depend on the backend API data currently exposed. Historical performance metrics should not be inferred from current-page or in-memory data.
+
+See the root README and the documentation in `../docs/` for backend setup, architecture and limitations.

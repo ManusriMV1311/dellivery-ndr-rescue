@@ -10,12 +10,17 @@ from app.agents.conversation_orchestrator import (
 from app.api.eval import _localized_message
 from app.core.config import settings
 from app.integrations.tms_client import TMSClient
+from app.models.conversation import MessageRole
+from app.schemas.conversation import ConversationMessage
 from app.schemas.eval_api import (
     ConversationMessageResponse,
     StartConversationResponse,
 )
 from app.schemas.ops_api import OpsStartConversationRequest
-from app.services.conversation_repository import InMemoryConversationRepository
+from app.services.conversation_repository import (
+    ConversationNotFoundError,
+    InMemoryConversationRepository,
+)
 from app.services.ndr_service import NDRService
 from app.services.shipment_service import ShipmentService
 
@@ -191,6 +196,39 @@ async def get_conversations(request: Request) -> dict:
     }
 
 
+@router.get("/conversations/{conversation_id}")
+async def get_conversation_detail(
+    conversation_id: str,
+    request: Request,
+) -> dict:
+    """Return a conversation and its stored transcript."""
+
+    repository: InMemoryConversationRepository = (
+        request.app.state.conversation_repository
+    )
+
+    try:
+        conversation = repository.get(conversation_id)
+    except ConversationNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        ) from exc
+
+    return {
+        "conversation_id": conversation.conversation_id,
+        "awb": conversation.awb,
+        "messages": [
+            {
+                "role": message.role.value,
+                "text": message.text,
+                "timestamp": message.timestamp.isoformat(),
+            }
+            for message in conversation.messages
+        ],
+    }
+
+
 @router.post(
     "/conversations",
     response_model=StartConversationResponse,
@@ -243,6 +281,14 @@ async def ops_start_conversation(
             "initial",
             conversation.reason_code,
         )
+
+        conversation.messages.append(
+            ConversationMessage(
+                role=MessageRole.ASSISTANT,
+                text=initial_message,
+            )
+        )
+        repository.update(conversation)
 
         return StartConversationResponse(
             conversation_id=conversation.conversation_id,

@@ -93,10 +93,16 @@ class NDRWorkflowEngine:
         definition = WORKFLOW_DEFINITIONS[conversation.reason_code]
         details = conversation.collected_details
 
-        # Determine required details for this particular workflow.
         required_details = list(definition.required_details)
 
-        # A customer who initially refused delivery but now wants it
+        # Unavailable customers must provide another delivery date and slot.
+        if (
+            conversation.reason_code == NDRReasonCode.CUSTOMER_NOT_REACHABLE
+            and details.get("availability", "").strip().lower() == "unavailable"
+        ):
+            required_details.extend(("delivery_date", "delivery_slot"))
+
+        # Customers who change their refusal to a delivery request
         # must provide a valid delivery date and slot.
         if (
             conversation.reason_code == NDRReasonCode.CUSTOMER_REFUSED
@@ -105,19 +111,18 @@ class NDRWorkflowEngine:
             required_details.extend(("delivery_date", "delivery_slot"))
 
         missing_details = tuple(
-            field for field in required_details if not details.get(field, "").strip()
+            field for field in required_details
+            if not details.get(field, "").strip()
         )
 
         invalid_details: list[str] = []
 
-        # Validate customer availability.
         if conversation.reason_code == NDRReasonCode.CUSTOMER_NOT_REACHABLE:
             availability = details.get("availability", "").strip().lower()
 
             if availability and availability not in VALID_AVAILABILITY_VALUES:
                 invalid_details.append("availability")
 
-        # Validate delivery slot.
         if conversation.reason_code in {
             NDRReasonCode.CUSTOMER_NOT_REACHABLE,
             NDRReasonCode.FUTURE_DELIVERY_REQUESTED,
@@ -130,18 +135,25 @@ class NDRWorkflowEngine:
             if slot and slot not in VALID_DELIVERY_SLOTS:
                 invalid_details.append("delivery_slot")
 
-        # Validate address pincode format.
         if conversation.reason_code == NDRReasonCode.ADDRESS_ISSUE:
             pincode = details.get("pincode", "").strip()
 
             if pincode and (not pincode.isdigit() or len(pincode) != 6):
                 invalid_details.append("pincode")
 
-        # Validate requested delivery date.
-        if conversation.reason_code == NDRReasonCode.FUTURE_DELIVERY_REQUESTED or (
-            conversation.reason_code == NDRReasonCode.CUSTOMER_REFUSED
-            and details.get("delivery_intent", "").strip().lower() == "wants_delivery"
-        ):
+        requires_date_validation = (
+            conversation.reason_code == NDRReasonCode.FUTURE_DELIVERY_REQUESTED
+            or (
+                conversation.reason_code == NDRReasonCode.CUSTOMER_NOT_REACHABLE
+                and details.get("availability", "").strip().lower() == "unavailable"
+            )
+            or (
+                conversation.reason_code == NDRReasonCode.CUSTOMER_REFUSED
+                and details.get("delivery_intent", "").strip().lower() == "wants_delivery"
+            )
+        )
+
+        if requires_date_validation:
             delivery_date = details.get("delivery_date", "").strip()
 
             if delivery_date:
@@ -158,21 +170,18 @@ class NDRWorkflowEngine:
                     ):
                         invalid_details.append("delivery_date")
 
-        # Validate customer's final delivery intent.
         if conversation.reason_code == NDRReasonCode.CUSTOMER_REFUSED:
             intent = details.get("delivery_intent", "").strip().lower()
 
             if intent and intent not in VALID_DELIVERY_INTENTS:
                 invalid_details.append("delivery_intent")
 
-        # Validate COD payment readiness.
         if conversation.reason_code == NDRReasonCode.COD_NOT_READY:
             readiness = details.get("payment_readiness", "").strip().lower()
 
             if readiness and readiness not in VALID_PAYMENT_READINESS_VALUES:
                 invalid_details.append("payment_readiness")
 
-        # Determine eligible actions only after validation succeeds.
         eligible_actions: tuple[ResolutionAction, ...] = ()
 
         if not missing_details and not invalid_details:
@@ -190,7 +199,6 @@ class NDRWorkflowEngine:
 
                 if intent == "wants_delivery":
                     eligible_actions = (ResolutionAction.REATTEMPT,)
-
                 elif intent == "refuses_delivery":
                     eligible_actions = (ResolutionAction.MARK_RTO,)
 

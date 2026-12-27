@@ -1,3 +1,4 @@
+import re
 from typing import ClassVar
 
 from app.models.conversation import NDRReasonCode
@@ -179,22 +180,31 @@ class CustomerDetailCollector:
         details: dict[str, str] = {}
 
         if conversation.reason_code == NDRReasonCode.CUSTOMER_NOT_REACHABLE:
-            if cls._contains_any(
-                normalized,
-                cls.UNAVAILABLE_PHRASES,
-            ):
+            existing_availability = (
+                conversation.collected_details.get("availability", "")
+                .strip()
+                .lower()
+            )
+
+            if cls._contains_any(normalized, cls.UNAVAILABLE_PHRASES):
                 details["availability"] = "unavailable"
 
-            elif cls._contains_any(
-                normalized,
-                cls.AVAILABLE_PHRASES,
-            ):
+            elif cls._contains_any(normalized, cls.AVAILABLE_PHRASES):
                 details["availability"] = "available"
+
+            availability = details.get("availability", existing_availability)
 
             slot = cls._extract_slot(normalized)
 
             if slot:
                 details["delivery_slot"] = slot
+
+            # Unavailable customers must explicitly provide a new date.
+            if availability == "unavailable":
+                date_match = re.search(r"\b\d{4}-\d{2}-\d{2}\b", text)
+
+                if date_match:
+                    details["delivery_date"] = date_match.group(0)
 
         elif conversation.reason_code == NDRReasonCode.FUTURE_DELIVERY_REQUESTED:
             details.update(cls._extract_schedule(text))

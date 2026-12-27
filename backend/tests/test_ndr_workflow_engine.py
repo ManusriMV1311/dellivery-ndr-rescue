@@ -234,3 +234,61 @@ def test_workflow_rejects_invalid_delivery_schedule(
     assert result.ready_for_resolution is False
     assert expected_invalid_field in result.invalid_details
     assert result.eligible_actions == ()
+
+
+
+def test_unavailable_customer_requires_delivery_date_and_slot(engine):
+    conversation = ConversationSchema(
+        awb="DLVS41149B6E",
+        reason_code=NDRReasonCode.CUSTOMER_NOT_REACHABLE,
+        collected_details={
+            "availability": "unavailable",
+        },
+    )
+
+    result = engine.evaluate(conversation)
+
+    assert result.ready_for_resolution is False
+    assert set(result.missing_details) == {
+        "delivery_date",
+        "delivery_slot",
+    }
+    assert result.eligible_actions == ()
+
+
+
+def test_unavailable_customer_with_valid_schedule_can_reattempt(engine):
+    conversation = ConversationSchema(
+        awb="DLVS41149B6E",
+        reason_code=NDRReasonCode.CUSTOMER_NOT_REACHABLE,
+        collected_details={
+            "availability": "unavailable",
+            "delivery_date": "2026-12-26",
+            "delivery_slot": "afternoon",
+        },
+    )
+
+    result = engine.evaluate(conversation)
+
+    assert result.ready_for_resolution is True
+    assert result.missing_details == ()
+    assert ResolutionAction.REATTEMPT in result.eligible_actions
+
+
+
+def test_unavailable_customer_rejects_past_delivery_date(engine):
+    conversation = ConversationSchema(
+        awb="DLVS41149B6E",
+        reason_code=NDRReasonCode.CUSTOMER_NOT_REACHABLE,
+        collected_details={
+            "availability": "unavailable",
+            "delivery_date": "2026-12-23",
+            "delivery_slot": "afternoon",
+        },
+    )
+
+    result = engine.evaluate(conversation)
+
+    assert result.ready_for_resolution is False
+    assert "delivery_date" in result.invalid_details
+    assert result.eligible_actions == ()

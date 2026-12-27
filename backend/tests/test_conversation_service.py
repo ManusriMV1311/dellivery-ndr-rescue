@@ -332,3 +332,47 @@ def test_opt_out_response_uses_customer_language(
     assert updated.customer_opted_out is True
     assert updated.state == ConversationState.OPTED_OUT
     assert reply == expected_text
+
+def test_unavailable_to_available_replaces_stale_delivery_details(service):
+    conversation = ConversationSchema(
+        awb="DLVS41149B6E",
+        reason_code=NDRReasonCode.CUSTOMER_NOT_REACHABLE,
+        state=ConversationState.COLLECTING_DETAILS,
+        collected_details={
+            "availability": "unavailable",
+            "delivery_date": "2026-12-26",
+            "delivery_slot": "morning",
+        },
+    )
+
+    updated, _ = service.process_message(
+        conversation,
+        "I am available, evening",
+    )
+
+    assert updated.collected_details["availability"] == "available"
+    assert updated.collected_details["delivery_date"] == "2026-12-24"
+    assert updated.collected_details["delivery_slot"] == "evening"
+
+
+def test_unavailable_to_available_without_new_slot_clears_stale_slot(service):
+    conversation = ConversationSchema(
+        awb="DLVS41149B6E",
+        reason_code=NDRReasonCode.CUSTOMER_NOT_REACHABLE,
+        state=ConversationState.COLLECTING_DETAILS,
+        collected_details={
+            "availability": "unavailable",
+            "delivery_date": "2026-12-26",
+            "delivery_slot": "morning",
+        },
+    )
+
+    updated, _ = service.process_message(
+        conversation,
+        "I am available",
+    )
+
+    assert updated.collected_details["availability"] == "available"
+    assert "delivery_date" not in updated.collected_details
+    assert "delivery_slot" not in updated.collected_details
+    assert updated.state == ConversationState.COLLECTING_DETAILS

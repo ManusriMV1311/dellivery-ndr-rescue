@@ -226,8 +226,27 @@ class ConversationService:
             message,
         )
 
+        existing_details = dict(updated.collected_details)
+
+        previous_availability = (
+            existing_details.get("availability", "").strip().lower()
+        )
+        new_availability = (
+            collected.get("availability", "").strip().lower()
+        )
+
+        # Remove obsolete scheduling details when availability changes
+        # from unavailable to available.
+        if (
+            updated.reason_code == NDRReasonCode.CUSTOMER_NOT_REACHABLE
+            and previous_availability == "unavailable"
+            and new_availability == "available"
+        ):
+            existing_details.pop("delivery_date", None)
+            existing_details.pop("delivery_slot", None)
+
         merged_details = {
-            **updated.collected_details,
+            **existing_details,
             **collected,
         }
 
@@ -263,10 +282,14 @@ class ConversationService:
 
         action = evaluation.eligible_actions[0]
 
-        # Persist the exact reattempt date before asking for confirmation.
+        # Available customers retain the existing default-date behavior.
+        # Unavailable customers must provide their own valid future date.
         if (
             action == ResolutionAction.REATTEMPT
             and updated.reason_code == NDRReasonCode.CUSTOMER_NOT_REACHABLE
+            and updated.collected_details.get("availability", "").strip().lower()
+            == "available"
+            and not updated.collected_details.get("delivery_date")
         ):
             delivery_date = self.workflow_engine.today_provider()
 

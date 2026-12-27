@@ -4,6 +4,7 @@ import httpx
 import pytest
 from app.integrations.tms_client import TMSClient
 from app.main import app
+from app.models.conversation import ConversationState
 from fastapi.testclient import TestClient
 
 
@@ -113,6 +114,8 @@ def test_start_conversation_success(
         conversation = app.state.conversation_repository.get(body["conversation_id"])
 
         assert conversation.awb == "AWB-001"
+        assert len(conversation.messages) == 1
+        assert conversation.messages[0].text == body["messages"][0]["text"]
         assert (
             app.state.conversation_api_keys[body["conversation_id"]]
             == "test-secret-key"
@@ -215,6 +218,12 @@ def test_customer_message_collects_missing_details(
         conversation = app.state.conversation_repository.get(conversation_id)
 
         assert conversation.collected_details["availability"] == "available"
+        assert [message.role.value for message in conversation.messages] == [
+            "assistant",
+            "customer",
+            "assistant",
+        ]
+        assert "delivery_slot" in conversation.messages[-1].text
 
 
 def make_writeback_tms_client_factory(
@@ -590,3 +599,267 @@ def test_tamil_success_response_after_tms_writeback(
         assert conversation.language.value == "ta"
         assert conversation.state.value == "RESOLVED"
         assert len(captured_writes) == 1
+
+
+
+def test_gemini_fills_missing_customer_details(monkeypatch) -> None:
+    """Gemini can fill missing details and advance the workflow."""
+
+    captured_api_keys: list[str] = []
+    captured_calls: list[str] = []
+
+    async def fake_extract(self, conversation, message, today=None):
+        captured_calls.append(message)
+        return {
+            "availability": "unavailable",
+            "delivery_date": "2026-12-28",
+            "delivery_slot": "afternoon",
+        }
+
+    monkeypatch.setattr(
+        "app.api.eval.GeminiExtractor.extract",
+        fake_extract,
+    )
+
+    monkeypatch.setattr(
+        "app.api.eval.TMSClient",
+        make_tms_client_factory(
+            [make_ndr_record()],
+            captured_api_keys,
+        ),
+    )
+
+    with TestClient(app) as client:
+        start_response = client.post(
+            "/api/eval/conversations",
+            json={
+                "awb": "AWB-001",
+                "tms_api_key": "test-secret-key",
+            },
+        )
+
+        conversation_id = start_response.json()["conversation_id"]
+
+        response = client.post(
+            f"/api/eval/conversations/{conversation_id}/messages",
+            json={"text": "Please arrange another delivery."},
+        )
+
+        assert response.status_code == 200
+
+        conversation = app.state.conversation_repository.get(conversation_id)
+
+        assert captured_calls == ["Please arrange another delivery."]
+        assert conversation.collected_details["availability"] == "unavailable"
+        assert conversation.collected_details["delivery_date"] == "2026-12-28"
+        assert conversation.collected_details["delivery_slot"] == "afternoon"
+        assert conversation.state.value == "AWAITING_CONFIRMATION"
+        assert conversation.customer_confirmed is False
+
+
+def test_gemini_does_not_overwrite_existing_customer_details(monkeypatch) -> None:
+    """AI extraction cannot overwrite previously collected information."""
+
+    captured_api_keys: list[str] = []
+
+    async def fake_extract(self, conversation, message, today=None):
+        return {
+            "availability": "unavailable",
+            "delivery_date": "2026-12-28",
+            "delivery_slot": "evening",
+        }
+
+    monkeypatch.setattr(
+        "app.api.eval.GeminiExtractor.extract",
+        fake_extract,
+    )
+
+    monkeypatch.setattr(
+        "app.api.eval.TMSClient",
+        make_tms_client_factory(
+            [make_ndr_record()],
+            captured_api_keys,
+        ),
+    )
+
+    with TestClient(app) as client:
+        start_response = client.post(
+            "/api/eval/conversations",
+            json={
+                "awb": "AWB-001",
+                "tms_api_key": "test-secret-key",
+            },
+        )
+
+        conversation_id = start_response.json()["conversation_id"]
+
+        response = client.post(
+            f"/api/eval/conversations/{conversation_id}/messages",
+            json={"text": "I am available"},
+        )
+
+        assert response.status_code == 200
+
+        conversation = app.state.conversation_repository.get(conversation_id)
+
+        assert conversation.collected_details["availability"] == "available"
+
+
+def test_stop_bypasses_gemini_extraction(monkeypatch) -> None:
+    """STOP must bypass Gemini and preserve opt-out behaviour."""
+
+    captured_api_keys: list[str] = []
+
+    async def forbidden_extract(self, conversation, message, today=None):
+        raise AssertionError("Gemini must not run for STOP messages")
+
+    monkeypatch.setattr(
+        "app.api.eval.GeminiExtractor.extract",
+        forbidden_extract,
+    )
+
+    monkeypatch.setattr(
+        "app.api.eval.TMSClient",
+        make_tms_client_factory(
+            [make_ndr_record()],
+            captured_api_keys,
+        ),
+    )
+
+    with TestClient(app) as client:
+        start_response = client.post(
+            "/api/eval/conversations",
+            json={
+                "awb": "AWB-001",
+                "tms_api_key": "test-secret-key",
+            },
+        )
+
+        conversation_id = start_response.json()["conversation_id"]
+
+        response = client.post(
+            f"/api/eval/conversations/{conversation_id}/messages",
+            json={"text": "STOP"},
+        )
+
+        assert response.status_code == 200
+
+        conversation = app.state.conversation_repository.get(conversation_id)
+
+        assert conversation.customer_opted_out is True
+        assert conversation.state.value == "OPTED_OUT"
+
+
+def test_confirmation_state_bypasses_gemini(monkeypatch) -> None:
+    """YES confirmation must bypass Gemini and retain TMS safeguards."""
+
+    captured_api_keys: list[str] = []
+    captured_writes: list[dict] = []
+
+    async def initial_extract(self, conversation, message, today=None):
+        return {}
+
+    async def forbidden_extract(self, conversation, message, today=None):
+        raise AssertionError(
+            "Gemini must not run during customer confirmation"
+        )
+
+    monkeypatch.setattr(
+        "app.api.eval.GeminiExtractor.extract",
+        initial_extract,
+    )
+
+    monkeypatch.setattr(
+        "app.api.eval.TMSClient",
+        make_writeback_tms_client_factory(
+            [make_ndr_record()],
+            captured_api_keys,
+            [200],
+            captured_writes,
+        ),
+    )
+
+    with TestClient(app) as client:
+        conversation_id = start_test_conversation(client)
+
+        monkeypatch.setattr(
+            "app.api.eval.GeminiExtractor.extract",
+            forbidden_extract,
+        )
+
+        response = client.post(
+            f"/api/eval/conversations/{conversation_id}/messages",
+            json={"text": "YES"},
+        )
+
+        assert response.status_code == 200
+
+        conversation = app.state.conversation_repository.get(conversation_id)
+
+        assert conversation.state.value == "RESOLVED"
+        assert conversation.customer_confirmed is True
+        assert len(captured_writes) == 1
+
+
+def test_gemini_available_correction_clears_stale_schedule(monkeypatch) -> None:
+    """An unavailable-to-available correction must discard the old schedule."""
+
+    captured_api_keys: list[str] = []
+
+    async def fake_extract(self, conversation, message, today=None):
+        return {"availability": "available"}
+
+    monkeypatch.setattr(
+        "app.api.eval.GeminiExtractor.extract",
+        fake_extract,
+    )
+
+    monkeypatch.setattr(
+        "app.api.eval.TMSClient",
+        make_tms_client_factory(
+            [make_ndr_record()],
+            captured_api_keys,
+        ),
+    )
+
+    with TestClient(app) as client:
+        start_response = client.post(
+            "/api/eval/conversations",
+            json={
+                "awb": "AWB-001",
+                "tms_api_key": "test-secret-key",
+            },
+        )
+
+        assert start_response.status_code == 201
+        conversation_id = start_response.json()["conversation_id"]
+
+        repository = app.state.conversation_repository
+        conversation = repository.get(conversation_id)
+
+        seeded_conversation = conversation.model_copy(
+            update={
+                "state": ConversationState.COLLECTING_DETAILS,
+                "collected_details": {
+                    "availability": "unavailable",
+                    "delivery_date": "2026-12-26",
+                    "delivery_slot": "morning",
+                },
+            }
+        )
+        repository.update(seeded_conversation)
+
+        response = client.post(
+            f"/api/eval/conversations/{conversation_id}/messages",
+            json={"text": "Actually, I can receive it."},
+        )
+
+        assert response.status_code == 200
+
+        updated = repository.get(conversation_id)
+
+        assert updated.collected_details["availability"] == "available"
+        assert "delivery_date" not in updated.collected_details
+        assert "delivery_slot" not in updated.collected_details
+        assert updated.state.value == "COLLECTING_DETAILS"
+        assert updated.customer_confirmed is False

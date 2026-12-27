@@ -7,12 +7,15 @@ from app.agents.conversation_orchestrator import (
 from app.agents.customer_message_handler import CustomerMessageHandler
 from app.agents.ndr_workflow_engine import NDRWorkflowEngine
 from app.agents.tms_action_executor import TMSActionExecutor
+from app.integrations.gemini_extractor import GeminiExtractor
 from app.integrations.tms_client import TMSClient
 from app.models.conversation import (
     ConversationState,
     CustomerLanguage,
+    MessageRole,
     NDRReasonCode,
 )
+from app.schemas.conversation import ConversationMessage
 from app.schemas.eval_api import (
     ConversationMessageResponse,
     CustomerMessageRequest,
@@ -238,6 +241,20 @@ async def start_conversation(
             conversation.reason_code,
         )
 
+        conversation = repository.get(conversation.conversation_id)
+        conversation = conversation.model_copy(
+            update={
+                "messages": [
+                    *conversation.messages,
+                    ConversationMessage(
+                        role=MessageRole.ASSISTANT,
+                        text=initial_message,
+                    ),
+                ]
+            }
+        )
+        repository.update(conversation)
+
         return StartConversationResponse(
             conversation_id=conversation.conversation_id,
             messages=[ConversationMessageResponse(text=initial_message)],
@@ -270,6 +287,63 @@ async def process_customer_message(
 
     try:
         conversation_service = ConversationService(workflow_engine=NDRWorkflowEngine())
+
+        # STOP and confirmation messages bypass AI completely.
+        normalized_message = CustomerMessageHandler._normalize(payload.text)
+
+        should_use_ai = (
+            conversation.state
+            not in {
+                ConversationState.AWAITING_CONFIRMATION,
+                ConversationState.ACTION_PENDING,
+                ConversationState.RESOLVED,
+                ConversationState.ESCALATED,
+                ConversationState.OPTED_OUT,
+                ConversationState.CLOSED,
+            }
+            and normalized_message not in CustomerMessageHandler.STOP_RESPONSES
+        )
+
+        if should_use_ai:
+            extractor = GeminiExtractor()
+            ai_details = await extractor.extract(conversation, payload.text)
+
+            if ai_details:
+                # AI may fill missing details but must not overwrite
+                # information already collected from the customer.
+                merged_details = dict(conversation.collected_details)
+
+                previous_availability = (
+                    merged_details.get("availability", "").strip().lower()
+                )
+                extracted_availability = (
+                    ai_details.get("availability", "").strip().lower()
+                )
+
+                # Allow an explicit unavailable-to-available correction.
+                # Old scheduling details must not carry into the new state.
+                if (
+                    conversation.reason_code
+                    == NDRReasonCode.CUSTOMER_NOT_REACHABLE
+                    and previous_availability == "unavailable"
+                    and extracted_availability == "available"
+                ):
+                    merged_details.pop("delivery_date", None)
+                    merged_details.pop("delivery_slot", None)
+                    merged_details["availability"] = "available"
+
+                for key, value in ai_details.items():
+                    existing_value = merged_details.get(key)
+
+                    if existing_value is None or (
+                        isinstance(existing_value, str)
+                        and not existing_value.strip()
+                    ):
+                        merged_details[key] = value
+
+                conversation = conversation.model_copy(
+                    update={"collected_details": merged_details}
+                )
 
         updated, reply = conversation_service.process_message(
             conversation,
@@ -329,6 +403,20 @@ async def process_customer_message(
                     updated.language,
                     "pending_retry",
                 )
+
+        latest_conversation = repository.get(conversation_id)
+        latest_conversation = latest_conversation.model_copy(
+            update={
+                "messages": [
+                    *latest_conversation.messages,
+                    ConversationMessage(
+                        role=MessageRole.ASSISTANT,
+                        text=reply,
+                    ),
+                ]
+            }
+        )
+        repository.update(latest_conversation)
 
         return CustomerMessageResponse(
             messages=[ConversationMessageResponse(text=reply)]
